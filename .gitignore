@@ -1,0 +1,20 @@
+# Only the implemented addons, tests, accepted style and project entry point
+/*
+!/.gitignore
+!/.gitattributes
+!/README.md
+!/addon/
+!/tests/
+!/docs/
+/docs/*
+!/docs/style-guide.md
+/tests/*
+!/tests/*.py
+!/tests/requirements.txt
+
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.env
+.env.*

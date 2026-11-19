@@ -1,0 +1,7 @@
+## Interface: 30300
+## Title: OwlNameplates
+## Notes: Enemy health bars, own debuffs and enemy cast bars for WoW 3.3.5a.
+## Version: 0.1.0
+## Dependencies: OwlStyle
+
+OwlNameplates.lua

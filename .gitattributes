@@ -1,0 +1,11 @@
+* text=auto
+.gitattributes text eol=lf
+.gitignore text eol=lf
+*.lua text eol=lf
+*.toc text eol=lf
+*.md text eol=lf
+*.py text eol=lf
+*.txt text eol=lf
+*.ttf binary
+# Preserve the bundled upstream license byte-for-byte, including its whitespace.
+addon/OwlStyle/Media/Fonts/OFL.txt -text -whitespace

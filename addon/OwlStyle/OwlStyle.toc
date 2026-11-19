@@ -1,0 +1,6 @@
+## Interface: 30300
+## Title: OwlStyle
+## Notes: Shared palette and media for the Owl UI addons.
+## Version: 0.1.0
+
+Style.lua
