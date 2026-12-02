@@ -4,7 +4,9 @@ import sys
 from pathlib import Path
 
 directory = Path(__file__).resolve().parent
-for script in ("addon_layout_test.py", "nameplate_ui_test.py", "nameplate_auras_test.py",
-               "nameplate_castbar_test.py", "nameplate_cast_tracking_test.py", "nameplate_players_test.py"):
+scripts = ("addon_layout_test.py", "font_metrics_test.py", "unit_frames_config_test.py", "nameplate_ui_test.py",
+           "nameplate_auras_test.py", "nameplate_castbar_test.py",
+           "nameplate_cast_tracking_test.py", "nameplate_players_test.py")
+for script in scripts:
     subprocess.run([sys.executable, str(directory / script)], cwd=directory.parent, check=True)
-print("PASS: all 6 test scripts.")
+print(f"PASS: all {len(scripts)} test scripts.")

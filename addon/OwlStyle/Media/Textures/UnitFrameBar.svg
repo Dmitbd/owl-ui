@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <filter id="soft-glow" filterUnits="userSpaceOnUse" x="0" y="0" width="96" height="96" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="8"/>
+    </filter>
+  </defs>
+  <rect x="24" y="24" width="48" height="48" rx="8" fill="#FFFFFF" opacity="0.55" filter="url(#soft-glow)"/>
+  <rect x="112" y="0" width="16" height="16" rx="4" fill="#FFFFFF"/>
+</svg>

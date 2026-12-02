@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="288" viewBox="0 0 24 288" fill="none" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+  <g id="damage" data-label="ДД" transform="translate(0 0)">
+    <path d="M 8.3 12.5 L 16.4 4.4 L 21 3 L 19.6 7.6 L 11.5 15.7 Z"/>
+    <path d="M 5.9 10.1 L 14 18.2 M 8.8 16.1 L 5.3 19.6 M 3.8 18.1 L 6.8 21.1"/>
+  </g>
+  <g id="tank" data-label="Танк" transform="translate(0 24)">
+    <path d="M 12 2.8 L 20.2 6 V 12 C 20.2 16.1 16.9 19.4 12 21.6 C 7.1 19.4 3.8 16.1 3.8 12 V 6 Z"/>
+  </g>
+  <g id="healer" data-label="Лекарь" transform="translate(0 48)">
+    <path d="M 9 3 H 15 V 9 H 21 V 15 H 15 V 21 H 9 V 15 H 3 V 9 H 9 Z"/>
+  </g>
+  <g id="leader" data-label="Лидер" transform="translate(0 72)">
+    <path d="M 2.667 6.667 L 8 10.667 L 12 2.667 L 16 10.667 L 21.333 6.667 L 18.667 18.667 H 5.333 Z" fill="#FFFFFF" stroke="none"/>
+    <rect x="5.333" y="20" width="13.334" height="1.333" fill="#FFFFFF" stroke="none"/>
+  </g>
+  <g id="assistant" data-label="Помощник лидера" transform="translate(0 96)">
+    <path d="M 2.667 6.667 L 8 10.667 L 12 2.667 L 16 10.667 L 21.333 6.667 L 18.667 18.667 H 5.333 Z M 5.333 10.667 L 8.667 13.333 L 12 6.667 L 15.333 13.333 L 18.667 10.667 L 17.333 16.667 H 6.667 Z" fill="#FFFFFF" fill-rule="evenodd" stroke="none"/>
+    <rect x="5.333" y="20" width="13.334" height="1.333" fill="#FFFFFF" stroke="none"/>
+  </g>
+  <g id="loot" data-label="Мастер добычи" transform="translate(0 120)">
+    <path d="M 6.667 2.667 H 17.333 L 14.667 8 H 9.333 Z M 9.333 4 H 14.667 L 13.333 6.667 H 10.667 Z" fill="#FFFFFF" fill-rule="evenodd" stroke="none"/>
+    <rect x="8.667" y="8" width="6.666" height="1.333" fill="#FFFFFF" stroke="none"/>
+    <path d="M 9.333 8.667 C 8 10.667 4.667 13.333 4.667 16.667 C 4.667 19.333 7.333 20.667 12 20.667 C 16.667 20.667 19.333 19.333 19.333 16.667 C 19.333 13.333 16 10.667 14.667 8.667" stroke-width="2"/>
+    <path d="M 12 11.333 V 16.667 M 9.333 14 L 12 16.667 L 14.667 14" stroke-width="1.6"/>
+  </g>
+  <g id="maintank" data-label="Главный танк" transform="translate(0 144)">
+    <path d="M 5 3 V 22 M 5 4 C 10 1.6 14.5 7 20 4 V 15 C 14.5 18 10 12.6 5 15"/>
+  </g>
+  <g id="mainassist" data-label="Наводчик" transform="translate(0 168)">
+    <circle cx="12" cy="12" r="7.4"/>
+    <path d="M 12 2 V 6.5 M 12 17.5 V 22 M 2 12 H 6.5 M 17.5 12 H 22"/>
+    <circle cx="12" cy="12" r="1" fill="#FFFFFF" stroke="none"/>
+  </g>
+  <g id="combat" data-label="В бою" transform="translate(0 192)">
+    <path d="M 14.8 17.4 L 3 6 V 3 H 6 L 17.4 14.8 M 12.5 19.5 L 19.5 12.5 M 16.1 16.1 L 20 20 M 18.5 21.5 L 21.5 18.5"/>
+    <path d="M 14.8 6.2 L 18 3 H 21 V 6 L 17.8 9.2 M 7.9 16.1 L 4 20 M 2.5 18.5 L 5.5 21.5 M 4.5 12.5 L 11.5 19.5"/>
+  </g>
+  <g id="rest" data-label="Отдых" transform="translate(0 216)">
+    <path d="M 14 3.1 C 8.6 1.8 3.1 6 3.1 11.8 C 3.1 17 7.3 21.2 12.5 21.2 C 16.6 21.2 19.9 18.7 21 15.2 C 17.2 17.1 12.5 15.2 11.1 11.4 C 10 8.4 11.2 5 14 3.1 Z"/>
+    <path d="M 15.2 6 H 21 L 15.2 11.7 H 21" stroke-width="1.6"/>
+  </g>
+  <g id="afk" data-label="AFK" transform="translate(0 240)">
+    <circle cx="12" cy="12" r="8.8"/>
+    <path d="M 12 6.9 V 12 L 15.8 14.1"/>
+  </g>
+  <g id="dnd" data-label="DND" transform="translate(0 264)">
+    <circle cx="12" cy="12" r="8.8"/>
+    <path d="M 7.2 12 H 16.8"/>
+  </g>
+</svg>

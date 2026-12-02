@@ -1,4 +1,4 @@
-# Only the implemented addons, tests, accepted style and project entry point
+# Only addon code, bundled resources, tests, accepted style and project entry point
 /*
 !/.gitignore
 !/.gitattributes
@@ -6,6 +6,18 @@
 !/addon/
 !/tests/
 !/docs/
+/addon/**
+!/addon/**/
+!/addon/**/*.lua
+!/addon/**/*.toc
+!/addon/**/*.xml
+!/addon/OwlStyle/Media/Fonts/Play-Bold.ttf
+!/addon/OwlStyle/Media/Fonts/Play-Bold.txt
+!/addon/OwlStyle/Media/Fonts/OFL.txt
+!/addon/OwlStyle/Media/Icons/UnitFrames.svg
+!/addon/OwlStyle/Media/Icons/UnitFrames.tga
+!/addon/OwlStyle/Media/Textures/UnitFrameBar.svg
+!/addon/OwlStyle/Media/Textures/UnitFrameBar.tga
 /docs/*
 !/docs/style-guide.md
 /tests/*

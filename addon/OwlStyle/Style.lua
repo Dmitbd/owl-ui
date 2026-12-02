@@ -1,4 +1,4 @@
--- Shared style data only. Game state and frame lifecycle belong to each addon.
+-- Shared styles and pure formatting. Game state and frame lifecycle belong to each addon.
 OwlStyle = {
     colors = {
         reaction = {
@@ -25,10 +25,73 @@ OwlStyle = {
         hover = {1, 1, 1},
     },
     media = {
-        healthFont = "Interface\\AddOns\\OwlStyle\\Media\\Fonts\\PTSansNarrow.ttf",
-        fallbackHealthFont = "Interface\\AddOns\\DBM-Core\\Fonts\\PTSansNarrow.ttf",
+        healthFont = "Interface\\AddOns\\OwlStyle\\Media\\Fonts\\Play-Bold.ttf",
         white = "Interface\\Buttons\\WHITE8X8",
         statusBar = "Interface\\TargetingFrame\\UI-StatusBar",
         border = "interface\\tooltips\\nameplate-border",
+        unitFrameIcons = "Interface\\AddOns\\OwlStyle\\Media\\Icons\\UnitFrames.tga",
+        unitFrameBar = "Interface\\AddOns\\OwlStyle\\Media\\Textures\\UnitFrameBar.tga",
     },
 }
+
+local colors = OwlStyle.colors
+colors.difficulty = {
+    trivial = {143 / 255, 150 / 255, 153 / 255}, -- #8F9699
+    standard = colors.reaction.friendly,
+    difficult = colors.reaction.neutral,
+    verydifficult = colors.cast,
+    impossible = colors.reaction.hostile,
+}
+colors.threat = {
+    [0] = colors.track,
+    [1] = colors.difficulty.difficult,
+    [2] = colors.difficulty.verydifficult,
+    [3] = colors.difficulty.impossible,
+}
+
+-- Normalized cells in the 4-by-4 UnitFrames texture atlas.
+OwlStyle.iconTexCoords = {
+    damage = {0, 0.25, 0, 0.25},
+    tank = {0.25, 0.5, 0, 0.25},
+    healer = {0.5, 0.75, 0, 0.25},
+    leader = {0.75, 1, 0, 0.25},
+    assistant = {0, 0.25, 0.25, 0.5},
+    loot = {0.25, 0.5, 0.25, 0.5},
+    maintank = {0.5, 0.75, 0.25, 0.5},
+    mainassist = {0.75, 1, 0.25, 0.5},
+    combat = {0, 0.25, 0.5, 0.75},
+    rest = {0.25, 0.5, 0.5, 0.75},
+    afk = {0.5, 0.75, 0.5, 0.75},
+    dnd = {0.75, 1, 0.5, 0.75},
+}
+
+-- Slice boundaries in the 128-by-128 UnitFrameBar texture atlas.
+local glowTexCoords = {0, 32/128, 64/128, 96/128}
+OwlStyle.unitFrameBarTexCoords = {
+    rounded = {u = {112/128, 116/128, 124/128, 1}, v = {0, 4/128, 12/128, 16/128}},
+    glow = {u = glowTexCoords, v = glowTexCoords},
+}
+
+local numberSuffixes = {"к", "м", "млрд"}
+
+function OwlStyle.FormatNumber(value)
+    if type(value) ~= "number" or value ~= value or value < 0 or value == math.huge then
+        return "—"
+    end
+    if value == 0 then return "0" end
+    if value < 1000 then return tostring(math.floor(value)) end
+
+    local suffixIndex = 1
+    local tenth = 100
+    local tenths = math.floor(value / tenth + 0.5)
+    while tenths >= 10000 and suffixIndex < #numberSuffixes do
+        suffixIndex = suffixIndex + 1
+        tenth = tenth * 1000
+        tenths = math.floor(value / tenth + 0.5)
+    end
+
+    local text = string.format("%.0f", math.floor(tenths / 10))
+    local decimal = math.fmod(tenths, 10)
+    if decimal ~= 0 then text = text .. "." .. decimal end
+    return text .. numberSuffixes[suffixIndex]
+end

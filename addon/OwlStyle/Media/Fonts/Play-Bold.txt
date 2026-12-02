@@ -1,0 +1,16 @@
+Play Bold
+Designer: Jonas Hecksher, Playtypes, e-types AS.
+License: SIL Open Font License 1.1; full upstream text in OFL.txt.
+
+This is the original, unmodified static TrueType font from Google Fonts.
+Glyph outlines, metrics, hinting and internal font names are unchanged.
+The upstream copyright and Reserved Font Names are retained in OFL.txt.
+
+Upstream repository: https://github.com/google/fonts
+Pinned commit: e36afc7567e2c4dbe669ca5810e0c77f307295a0
+Font source:
+https://raw.githubusercontent.com/google/fonts/e36afc7567e2c4dbe669ca5810e0c77f307295a0/ofl/play/Play-Bold.ttf
+License source:
+https://raw.githubusercontent.com/google/fonts/e36afc7567e2c4dbe669ca5810e0c77f307295a0/ofl/play/OFL.txt
+Font SHA-256:
+45c572eccda4cf335165b750345258e753035bf48ee2fdf37faa07c7db88bce0

@@ -11,9 +11,9 @@ def toc_sources(name):
             if line.strip() and not line.lstrip().startswith("#")]
 
 
-def load_test_addon(lua, main_override=None):
+def load_test_addon(lua, main_override=None, *, name="OwlNameplates"):
     for source in toc_sources("OwlStyle"):
         lua.execute(source.read_text(encoding="utf-8-sig"))
-    sources = [Path(main_override)] if main_override else toc_sources("OwlNameplates")
+    sources = [Path(main_override)] if main_override else toc_sources(name)
     for source in sources:
         lua.execute(source.read_text(encoding="utf-8-sig"))

@@ -4,7 +4,6 @@ local BAR_WIDTH_SCALE = 0.81
 local NAME_OFFSET_Y = 10.5
 local HEALTH_FONT_SIZE = 9
 local HEALTH_FONT = STYLE.media.healthFont
-local INSTALLED_HEALTH_FONT = STYLE.media.fallbackHealthFont
 local UPDATE_INTERVAL = 0.1
 local DEBUFF_SIZE = 20
 local DEBUFF_GAP = 3
@@ -39,8 +38,7 @@ local playerGUID = UnitGUID("player")
 local childCount
 
 local function SetPlateTextFont(text, size)
-    if not text:SetFont(HEALTH_FONT, size, "OUTLINE")
-        and not text:SetFont(INSTALLED_HEALTH_FONT, size, "OUTLINE") then
+    if not text:SetFont(HEALTH_FONT, size, "OUTLINE") then
         text:SetFont(STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", size, "OUTLINE")
     end
 end
@@ -322,7 +320,7 @@ local function UpdateTargetArrows(state, selected)
         left:SetPoint("RIGHT", state.bar, "LEFT", -TARGET_ARROW_GAP, 0)
         right:SetPoint("LEFT", state.bar, "RIGHT", TARGET_ARROW_GAP, 0)
         for _, arrow in ipairs({left, right}) do
-            arrow:SetFont(STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", 12, "OUTLINE")
+            SetPlateTextFont(arrow, 12)
             arrow:SetTextColor(unpack(STYLE.colors.selection))
         end
         left:SetText(">")
@@ -590,15 +588,6 @@ local function FindMouseoverPlate()
     return match
 end
 
-local function FormatHealth(value)
-    local divisor, suffix = 1, ""
-    if value >= 1000000 then divisor, suffix = 1000000, "м"
-    elseif value >= 1000 then divisor, suffix = 1000, "к" end
-    if divisor == 1 then return string.format("%.0f", value) end
-    local text = string.format("%.1f", value / divisor):gsub("%.0$", ""):gsub("%.", ",")
-    return text .. suffix
-end
-
 local function CastSnapshot(cast, now, source)
     if not cast or now >= cast.endTime then return end
     local remaining = math.max(0, cast.endTime - now)
@@ -823,7 +812,7 @@ local function UpdateHealthText(state, unit)
     if not absolute and ratio and minimum == 0 and maximum > 100 then
         absolute = math.max(0, math.min(value, maximum))
     end
-    bar.healthText:SetText(absolute and FormatHealth(absolute) or "—")
+    bar.healthText:SetText(STYLE.FormatNumber(absolute))
     bar.percentText:SetText(ratio and string.format("%d%%", math.floor(ratio * 100 + 0.5)) or "—")
 end
 
@@ -863,29 +852,34 @@ local function ObserveOwnDebuffs(plate, unit, now, refresh)
     local changed = state.auraGUID ~= guid
     if changed then
         local name = state.name and state.name:GetText()
-        local matches = 0
+        local matches, previousOwner = 0, nil
         for otherPlate, otherState in pairs(plates) do
             if otherPlate:IsShown() and otherState.health:IsShown() and otherState.name
                 and otherState.name:GetText() == name then matches = matches + 1 end
+            if otherPlate ~= plate and otherState.auraGUID == guid then previousOwner = otherState end
         end
-        if matches > 1 then
-            -- Initial target alpha / mouseover highlight may still describe
-            -- the preceding unit. Require the new ambiguous match on a later frame.
+        if previousOwner and not previousOwner.inferredBy then return end
+        if matches > 1 or previousOwner then
+            -- Alpha and highlight may lag the unit token. Require consecutive observations.
             local candidate = identityPending[unit]
-            if not candidate or candidate.plate ~= plate or candidate.guid ~= guid then
+            if not candidate or candidate.plate ~= plate or candidate.guid ~= guid
+                or candidate.frame ~= updateFrame - 1 then
                 identityPending[unit] = {plate = plate, guid = guid, frame = updateFrame}
                 return
             end
-            if candidate.frame == updateFrame then return end
         end
-        for otherPlate, otherState in pairs(plates) do
-            if otherPlate ~= plate and otherState.auraGUID == guid then
-                return
-            end
+        if previousOwner then
+            -- An uncorroborated same-name inference may have followed stale native art.
+            previousOwner.auraGUID, previousOwner.auraName, previousOwner.inferredBy = nil, nil, nil
+            previousOwner.castStopped = nil
         end
+        state.inferredBy = matches > 1 and unit or nil
         state.auraGUID = guid
-        state.auraName = state.name and state.name:GetText()
+        state.auraName = name
         identityPending[unit] = nil
+    elseif state.inferredBy and state.inferredBy ~= unit then
+        -- Both target alpha and mouseover highlight have identified the same GUID here.
+        state.inferredBy = nil
     end
     if changed or refresh then ReadOwnDebuffs(unit, guid) end
 end
@@ -1184,11 +1178,17 @@ driver:SetScript("OnUpdate", function(_, delta)
             SuppressClassificationIcons(state)
             SuppressLevel(state)
         end
-        local selected = plate == targetPlate and state.bar and state.bar:IsShown()
-            and plate:IsShown() and state.health:IsShown()
-        UpdateTargetArrows(state, selected)
-        UpdateHealthText(state, plate == targetPlate and "target" or plate == mouseoverPlate and "mouseover" or nil)
         UpdateDebuffIcons(state, now)
+        local unit
+        if state.auraGUID and not state.auraConflict then
+            if plate == targetPlate and state.auraGUID == targetGUID then
+                unit = "target"
+            elseif plate == mouseoverPlate and state.auraGUID == mouseoverGUID then
+                unit = "mouseover"
+            end
+        end
+        UpdateTargetArrows(state, unit == "target" and state.bar and state.bar:IsShown())
+        UpdateHealthText(state, unit)
         if state.castSuppressed then SuppressNativeCast(state) end
         UpdateCastBar(state, plate == targetPlate and "target" or plate == mouseoverPlate and "mouseover" or nil, now)
         state.auraConflict = nil

@@ -489,15 +489,20 @@ local first = makePlate({1, 0, 0}, true, false, "First")
 local second = makePlate({1, 1, 0}, true, false, "Second")
 children[#children + 1] = first
 children[#children + 1] = second
-targetName, targetAttackable = "First", true
+targetName, targetAttackable, unitGUIDs.target = "First", true, "FIRST"
 driver:OnUpdate(0.016)
 local firstBar = first.health.bars[1]
 local secondBar = second.health.bars[1]
 assert(firstBar.labels and findLabel(firstBar, ">").visible and findLabel(firstBar, "<").visible, "selected enemy needs both target arrows")
 assert(findLabel(firstBar, ">").text == ">" and findLabel(firstBar, "<").text == "<")
+for _, glyph in ipairs({">", "<"}) do
+    local font = findLabel(firstBar, glyph).font
+    assert(font[1] == OwlStyle.media.healthFont and font[2] == 12 and font[3] == "OUTLINE",
+        "both target arrows must use the shared font")
+end
 assert(findLabel(firstBar, ">").color[1] == 1 and findLabel(firstBar, ">").color[2] == 1 and findLabel(firstBar, ">").color[3] == 1)
 assert(findLabel(firstBar, ">").anchor[2] == firstBar and findLabel(firstBar, "<").anchor[2] == firstBar)
-targetName = "Second"
+targetName, unitGUIDs.target = "Second", "SECOND"
 driver:OnUpdate(0.001)
 assert(not findLabel(firstBar, ">").visible and findLabel(secondBar, ">").visible)
 targetAttackable, targetName = false, nil
@@ -546,10 +551,11 @@ assert(friendlyDummy.visible and friendlyDummy.color[1] == 74/255 and friendlyDu
 local numeric = makePlate({1, 0, 0}, true, false, "Numeric target")
 children[#children + 1] = numeric
 targetName, targetAttackable, targetHealth, targetMaxHealth = "Numeric target", true, 14600, 20000
+unitGUIDs.target = "NUMERIC"
 numeric.health.hp = 73
 driver:OnUpdate(0.2)
 local numericBar = numeric.health.bars[1]
-assert(findLabel(numericBar, "14,6к") and findLabel(numericBar, "73%"), "selected target absolute health was not formatted")
+assert(findLabel(numericBar, "14.6к") and findLabel(numericBar, "73%"), "selected target absolute health was not formatted")
 targetHealth = 1000000
 targetMaxHealth = 2000000
 numeric.health.hp = 50
@@ -563,7 +569,7 @@ driver:OnUpdate(0.001)
 assert(findLabel(numericBar, "—"), "old target health leaked after target clear")
 numeric.health.maximum, numeric.health.hp = 20000, 3600
 driver:OnUpdate(0.2)
-assert(findLabel(numericBar, "3,6к") and findLabel(numericBar, "18%"), "native absolute range must be used when available")
+assert(findLabel(numericBar, "3.6к") and findLabel(numericBar, "18%"), "native absolute range must be used when available")
 numeric.health.maximum = 0
 driver:OnUpdate(0.2)
 assert(findLabel(numericBar, "—"), "unready health range must not divide by zero or reuse stale data")
@@ -576,8 +582,9 @@ assert(findLabel(numericBar, "0%"), "negative health must be clamped")
 numeric.health.hp = 73
 numeric.highlight:Show()
 mouseoverName, mouseoverAttackable, mouseoverHealth, mouseoverMaxHealth = "Numeric target", true, 14600, 20000
+unitGUIDs.mouseover = "NUMERIC"
 driver:OnUpdate(0.2)
-assert(findLabel(numericBar, "14,6к"), "a uniquely highlighted mouseover should supply absolute health")
+assert(findLabel(numericBar, "14.6к"), "a uniquely highlighted mouseover should supply absolute health")
 numeric.highlight:Hide()
 mouseoverName, mouseoverAttackable = nil, false
 local sameName = makePlate({1, 0, 0}, true, false, "Numeric target")
@@ -587,7 +594,7 @@ driver:OnUpdate(0.2)
 assert(findLabel(numericBar, "—") and findLabel(sameName.health.bars[1], "—"), "ambiguous same-name targets must not inherit each other's absolute health")
 sameName.alpha = 0.6
 driver:OnUpdate(0.001)
-assert(findLabel(numericBar, "14,6к"), "absolute health must recover once target matching becomes unambiguous")
+assert(findLabel(numericBar, "14.6к"), "absolute health must recover once target matching becomes unambiguous")
 numeric.visible = false
 numeric:OnHide()
 assert(numeric.elite.alpha == 0 and numeric.boss.alpha == 0, "fading out restored native classification")
@@ -598,16 +605,11 @@ driver:OnUpdate(0.2)
 assert(numeric.elite.alpha == 1 and numeric.boss.alpha == 1 and not numericBar.visible, "friendly reuse must restore native classification and hide health labels with the custom bar")
 
 -- A failed font load must not let SetText execute without a usable font.
-fontFailures = {["Interface\\AddOns\\OwlStyle\\Media\\Fonts\\PTSansNarrow.ttf"] = true}
+fontFailures = {[OwlStyle.media.healthFont] = true}
 local fallbackPlate = makePlate({1, 0, 0}, true, false, "Font fallback")
 children[#children + 1] = fallbackPlate
 driver:OnUpdate(0.2)
 local fallbackLabel = findLabel(fallbackPlate.health.bars[1], "63%")
-assert(fallbackLabel.font[1] == "Interface\\AddOns\\DBM-Core\\Fonts\\PTSansNarrow.ttf", "an unavailable new font file must fall back to the already installed PT Sans Narrow")
-fontFailures["Interface\\AddOns\\DBM-Core\\Fonts\\PTSansNarrow.ttf"] = true
-local missingFontPlate = makePlate({1, 0, 0}, true, false, "Missing font")
-children[#children + 1] = missingFontPlate
-driver:OnUpdate(0.2)
-assert(findLabel(missingFontPlate.health.bars[1], "63%").font[1] == "Fonts\\FRIZQT__.TTF", "unavailable custom fonts must not break the plate")
+assert(fallbackLabel.font[1] == "Fonts\\FRIZQT__.TTF", "an unavailable custom font must use the built-in game font without another addon")
 """)
 print("PASS: Lua 5.1; native level resets and empty initial text; split HP/percent, missing and unit health data, classification suppression and friendly restore; appearance, arrows, reaction, hover, aggro and lifecycle regressions.")
