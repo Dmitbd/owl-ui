@@ -48,6 +48,19 @@ colors.threat = {
     [2] = colors.difficulty.verydifficult,
     [3] = colors.difficulty.impossible,
 }
+colors.resource = {
+    MANA = {79 / 255, 115 / 255, 161 / 255}, -- #4F73A1
+    ENERGY = colors.reaction.neutral,
+    RAGE = colors.reaction.hostile,
+    FOCUS = colors.cast,
+    RUNIC_POWER = colors.class.MAGE,
+}
+colors.threatGauge = {
+    [0] = colors.difficulty.trivial,
+    [1] = colors.threat[1],
+    [2] = colors.threat[2],
+    [3] = colors.threat[3],
+}
 
 -- Normalized cells in the 4-by-4 UnitFrames texture atlas.
 OwlStyle.iconTexCoords = {
@@ -63,6 +76,9 @@ OwlStyle.iconTexCoords = {
     rest = {0.25, 0.5, 0.5, 0.75},
     afk = {0.5, 0.75, 0.5, 0.75},
     dnd = {0.75, 1, 0.5, 0.75},
+    threatGauge = {0, 0.25, 0.75, 1},
+    threatNeedle = {0.25, 0.5, 0.75, 1},
+    targetChevron = {0.5, 0.75, 0.75, 1},
 }
 
 -- Slice boundaries in the 128-by-128 UnitFrameBar texture atlas.
@@ -72,7 +88,7 @@ OwlStyle.unitFrameBarTexCoords = {
     glow = {u = glowTexCoords, v = glowTexCoords},
 }
 
-local numberSuffixes = {"к", "м", "млрд"}
+local numberSuffixes = {"k", "m", "b"}
 
 function OwlStyle.FormatNumber(value)
     if type(value) ~= "number" or value ~= value or value < 0 or value == math.huge then

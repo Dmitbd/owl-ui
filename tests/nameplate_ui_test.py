@@ -16,6 +16,9 @@ function texture(path, alpha, blend)
         SetAlpha = function(self, value) self.alpha = value end,
         SetAllPoints = function(self, frame) self.cover = frame end,
         SetPoint = function(self, ...) self.anchor = {...} end,
+        SetWidth = function(self, value) self.width = value end,
+        SetHeight = function(self, value) self.height = value end,
+        SetVertexColor = function(self, ...) self.vertex = {...} end,
         GetTexCoord = function(self) return unpack(self.coords or {0.1, 0.2, 0.1, 0.8, 0.9, 0.2, 0.9, 0.8}) end,
         SetTexCoord = function(self, ...) self.coords = {...} end,
         SetBlendMode = function(self, mode) self.blend = mode end,
@@ -165,6 +168,14 @@ function findLabel(bar, text)
     for _, label in ipairs(bar.labels or {}) do if label.text == text then return label end end
 end
 
+function findArrow(bar, side)
+    local point = side == "left" and "RIGHT" or "LEFT"
+    for _, frame in ipairs(bar.frames or {}) do
+        if frame.anchor and frame.anchor[1] == point and frame.image
+            and frame.image:GetTexture() == OwlStyle.media.unitFrameIcons then return frame end
+    end
+end
+
 function hooksecurefunc(object, method, handler)
     local original = object[method]
     assert(original, "mock does not implement " .. method)
@@ -199,10 +210,15 @@ function CreateFrame(kind, name, parent)
     if kind == "Frame" and parent then
         local glow = {
             SetPoint = function(self, point, target, relativePoint, x, y)
+                self.anchor = {point, target, relativePoint, x, y}
                 self.points = self.points or {}
                 self.points[point] = {target, relativePoint, x, y}
             end,
-            SetBackdrop = function(self, value) self.backdrop = value end,
+            SetBackdrop = function(self, value)
+                self.backdrop = value
+                parent.glows = parent.glows or {}
+                parent.glows[#parent.glows + 1] = self
+            end,
             SetBackdropColor = function(self, ...) self.background = {...} end,
             SetWidth = function(self, value) self.width = value end,
             SetHeight = function(self, value) self.height = value end,
@@ -210,6 +226,8 @@ function CreateFrame(kind, name, parent)
             CreateTexture = function(self)
                 local image = texture("")
                 self.image = image
+                self.images = self.images or {}
+                self.images[#self.images + 1] = image
                 return image
             end,
             IsShown = function(self) return self.visible == true end,
@@ -225,8 +243,8 @@ function CreateFrame(kind, name, parent)
             Show = function(self) self.visible = true end,
             Hide = function(self) self.visible = false end,
         }
-        parent.glows = parent.glows or {}
-        parent.glows[#parent.glows + 1] = glow
+        parent.frames = parent.frames or {}
+        parent.frames[#parent.frames + 1] = glow
         return glow
     end
     if kind == "Frame" then
@@ -340,7 +358,7 @@ lateLevel.level:SetAlpha(1)
 lateLevel.level:Show()
 assert(lateLevel.level.alpha == 0 and not lateLevel.level:IsShown(), "enemy reuse must reenable level suppression")
 assert(style and style.visible, "new hostile must be replaced on the first update, before 100 ms")
-assert(style.height == 7 and style.anchor[2] == hostile and style.value == 63)
+assert(style.height == 8 and style.anchor[2] == hostile and style.value == 63)
 assert(hostile.name.alpha == 0 and neutral.name.alpha == 0, "plate names are still visible")
 assert(not hostile.name:IsShown() and not neutral.name:IsShown(), "text must be disabled, not merely transparent")
 for _, plate in ipairs({hostile, neutral}) do
@@ -352,11 +370,11 @@ end
 driver:OnUpdate(0.001)
 assert(not hostile.name:IsShown() and hostile.name.alpha == 0)
 assert(not neutral.name:IsShown() and neutral.name.alpha == 0)
-assert(style.anchor[1] == "CENTER" and style.anchor[4] == 0 and style.anchor[5] == 11.5, "HP must be 1.5 bar heights above the native name center")
+assert(style.anchor[1] == "CENTER" and style.anchor[4] == 0 and style.anchor[5] == 10, "HP center must stay at the agreed position")
 hostile.name.centerY = 423
 hostile.health.scale = 0.5
 driver:OnUpdate(0.2)
-assert(style.anchor[5] == 36.5 and hostile.name.alpha == 0, "hidden name and differing UI scales must still position HP")
+assert(style.anchor[5] == 35 and hostile.name.alpha == 0, "hidden name and differing UI scales must still position HP")
 hostile.name.centerY = 411
 hostile.health.scale = 1
 driver:OnUpdate(0.2)
@@ -378,7 +396,7 @@ assert(plainFriendly and plainFriendly.visible and plainFriendly.cover == friend
 assert(plainFriendly.color[2] == 173/255 and plainFriendly.value == 63)
 assert(plainFriendly.fill:GetTexture() == "stock bar" and plainFriendly.fill.alpha == 0.8)
 assert(plainFriendly.overlay.cover == friendly.border and plainFriendly.overlay.alpha == 0.9)
-assert(plainNeutral and plainNeutral.visible and plainNeutral.height == 7 and plainNeutral.anchor[2] == neutral,
+assert(plainNeutral and plainNeutral.visible and plainNeutral.height == 8 and plainNeutral.anchor[2] == neutral,
     "yellow plates must use the agreed style before selecting any target")
 assert(plainNeutral.borderFrame and neutral.level.alpha == 0)
 assert(style.color[1] == 199/255 and style.color[2] == 64/255 and style.color[3] == 64/255)
@@ -493,37 +511,40 @@ targetName, targetAttackable, unitGUIDs.target = "First", true, "FIRST"
 driver:OnUpdate(0.016)
 local firstBar = first.health.bars[1]
 local secondBar = second.health.bars[1]
-assert(firstBar.labels and findLabel(firstBar, ">").visible and findLabel(firstBar, "<").visible, "selected enemy needs both target arrows")
-assert(findLabel(firstBar, ">").text == ">" and findLabel(firstBar, "<").text == "<")
-for _, glyph in ipairs({">", "<"}) do
-    local font = findLabel(firstBar, glyph).font
-    assert(font[1] == OwlStyle.media.healthFont and font[2] == 12 and font[3] == "OUTLINE",
-        "both target arrows must use the shared font")
+local leftArrow, rightArrow = findArrow(firstBar, "left"), findArrow(firstBar, "right")
+assert(leftArrow and rightArrow and leftArrow.visible and rightArrow.visible, "selected enemy needs both double-chevron icons")
+assert(not findLabel(firstBar, ">") and not findLabel(firstBar, "<"), "selection must use artwork instead of font glyphs")
+for _, arrow in ipairs({leftArrow, rightArrow}) do
+    assert(arrow.width == 18 and arrow.height == 18)
+    assert(arrow.anchor[2] == firstBar and math.abs(arrow.anchor[4]) == 6 and arrow.anchor[5] == 0)
+    assert(#arrow.images == 2 and arrow.images[1].anchor[5] == -1, "selection artwork needs a downward shadow")
+    assert(arrow.image.vertex[1] == 1 and arrow.image.vertex[2] == 1 and arrow.image.vertex[3] == 1)
+    assert(arrow.images[1].vertex[1] == 27/255 and arrow.images[1].vertex[2] == 16/255 and arrow.images[1].vertex[3] == 19/255)
 end
-assert(findLabel(firstBar, ">").color[1] == 1 and findLabel(firstBar, ">").color[2] == 1 and findLabel(firstBar, ">").color[3] == 1)
-assert(findLabel(firstBar, ">").anchor[2] == firstBar and findLabel(firstBar, "<").anchor[2] == firstBar)
+assert(leftArrow.image.coords[1] == .5 and leftArrow.image.coords[2] == .75)
+assert(rightArrow.image.coords[1] == .75 and rightArrow.image.coords[2] == .5, "right arrow must point inward")
 targetName, unitGUIDs.target = "Second", "SECOND"
 driver:OnUpdate(0.001)
-assert(not findLabel(firstBar, ">").visible and findLabel(secondBar, ">").visible)
+assert(not findArrow(firstBar, "left").visible and findArrow(secondBar, "left").visible)
 targetAttackable, targetName = false, nil
 driver:OnUpdate(0.001)
-assert(not findLabel(secondBar, ">").visible)
+assert(not findArrow(secondBar, "left").visible)
 targetAttackable, targetName = true, "Second"
 second.visible = false
 second:OnHide()
 driver:OnUpdate(0.001)
-assert(not findLabel(secondBar, ">").visible)
+assert(not findArrow(secondBar, "left").visible)
 second.visible = true
 second:OnShow()
 driver:OnUpdate(0.016)
-assert(findLabel(secondBar, ">").visible)
+assert(findArrow(secondBar, "left").visible)
 local duplicate = makePlate({1, 1, 0}, true, false, "Second")
 children[#children + 1] = duplicate
 driver:OnUpdate(0.016)
-assert(not findLabel(secondBar, ">").visible, "ambiguous same-name targets must not get a guessed marker")
+assert(not findArrow(secondBar, "left").visible, "ambiguous same-name targets must not get a guessed marker")
 duplicate.alpha = 0.6
 driver:OnUpdate(0.001)
-assert(findLabel(secondBar, ">").visible)
+assert(findArrow(secondBar, "left").visible)
 local grayDummy = makePlate({0.2, 0.2, 0.2}, true, false, "Gray dummy")
 local grayDummyCopy = makePlate({0.2, 0.2, 0.2}, true, false, "Gray dummy")
 children[#children + 1] = grayDummy
@@ -555,12 +576,12 @@ unitGUIDs.target = "NUMERIC"
 numeric.health.hp = 73
 driver:OnUpdate(0.2)
 local numericBar = numeric.health.bars[1]
-assert(findLabel(numericBar, "14.6к") and findLabel(numericBar, "73%"), "selected target absolute health was not formatted")
+assert(findLabel(numericBar, "14.6k") and findLabel(numericBar, "73%"), "selected target absolute health was not formatted")
 targetHealth = 1000000
 targetMaxHealth = 2000000
 numeric.health.hp = 50
 driver:OnUpdate(0.2)
-assert(findLabel(numericBar, "1м") and findLabel(numericBar, "50%"), "million health formatting or live percent update")
+assert(findLabel(numericBar, "1m") and findLabel(numericBar, "50%"), "million health formatting or live percent update")
 targetHealth, targetMaxHealth = 999, 2000
 driver:OnUpdate(0.2)
 assert(findLabel(numericBar, "999"), "small health must not acquire a thousands suffix")
@@ -569,7 +590,7 @@ driver:OnUpdate(0.001)
 assert(findLabel(numericBar, "—"), "old target health leaked after target clear")
 numeric.health.maximum, numeric.health.hp = 20000, 3600
 driver:OnUpdate(0.2)
-assert(findLabel(numericBar, "3.6к") and findLabel(numericBar, "18%"), "native absolute range must be used when available")
+assert(findLabel(numericBar, "3.6k") and findLabel(numericBar, "18%"), "native absolute range must be used when available")
 numeric.health.maximum = 0
 driver:OnUpdate(0.2)
 assert(findLabel(numericBar, "—"), "unready health range must not divide by zero or reuse stale data")
@@ -584,7 +605,7 @@ numeric.highlight:Show()
 mouseoverName, mouseoverAttackable, mouseoverHealth, mouseoverMaxHealth = "Numeric target", true, 14600, 20000
 unitGUIDs.mouseover = "NUMERIC"
 driver:OnUpdate(0.2)
-assert(findLabel(numericBar, "14.6к"), "a uniquely highlighted mouseover should supply absolute health")
+assert(findLabel(numericBar, "14.6k"), "a uniquely highlighted mouseover should supply absolute health")
 numeric.highlight:Hide()
 mouseoverName, mouseoverAttackable = nil, false
 local sameName = makePlate({1, 0, 0}, true, false, "Numeric target")
@@ -594,7 +615,7 @@ driver:OnUpdate(0.2)
 assert(findLabel(numericBar, "—") and findLabel(sameName.health.bars[1], "—"), "ambiguous same-name targets must not inherit each other's absolute health")
 sameName.alpha = 0.6
 driver:OnUpdate(0.001)
-assert(findLabel(numericBar, "14.6к"), "absolute health must recover once target matching becomes unambiguous")
+assert(findLabel(numericBar, "14.6k"), "absolute health must recover once target matching becomes unambiguous")
 numeric.visible = false
 numeric:OnHide()
 assert(numeric.elite.alpha == 0 and numeric.boss.alpha == 0, "fading out restored native classification")

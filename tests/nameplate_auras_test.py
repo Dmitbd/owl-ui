@@ -41,11 +41,11 @@ driver:OnUpdate(0.2)
 driver:OnUpdate(0.001)
 local firstBar, secondBar = first.health.bars[1], second.health.bars[1]
 local function arrows(bar)
-    local left, right = findLabel(bar, ">"), findLabel(bar, "<")
+    local left, right = findArrow(bar, "left"), findArrow(bar, "right")
     assert((left and left.visible) == (right and right.visible))
     return left and left.visible
 end
-assert(arrows(firstBar) and not arrows(secondBar) and firstBar.healthText.text == "2.3к")
+assert(arrows(firstBar) and not arrows(secondBar) and firstBar.healthText.text == "2.3k")
 local icons = visible(firstBar)
 assert(#icons == 2, "show only the player's debuffs, excluding the same spell from another druid, pet and vehicle")
 assert(icons[1].image:GetTexture() == "Interface\\Icons\\Moonfire" and icons[2].image:GetTexture() == "Interface\\Icons\\InsectSwarm")
@@ -54,7 +54,7 @@ assert(icons[1].timer.anchor[1] == "CENTER" and icons[1].timer.anchor[2] == icon
 assert(icons[1].points.BOTTOMLEFT[1] == firstBar and icons[1].points.BOTTOMLEFT[3] == 0, "left-align icons to the unchanged HP")
 assert(icons[2].points.BOTTOMLEFT[3] == 23 and icons[1].width == 20 and icons[1].height == 20)
 assert(#visible(secondBar) == 0, "an unidentified same-name mob must not inherit another mob's debuffs")
-assert(firstBar.height == 7 and math.abs(firstBar.width - 89.1) < 0.000001 and firstBar.anchor[5] == 11.5, "auras changed agreed HP geometry")
+assert(firstBar.height == 8 and math.abs(firstBar.width - 89.1) < 0.000001 and firstBar.anchor[5] == 10, "auras changed agreed HP geometry")
 
 clockTime = 101.2
 driver:OnUpdate(0.001)
@@ -81,15 +81,15 @@ local secondEffects = unitDebuffs.target
 driver:OnEvent("PLAYER_TARGET_CHANGED")
 driver:OnUpdate(0.001)
 assert(#visible(firstBar) == 2 and visible(firstBar)[2].image:GetTexture() == "Interface\\Icons\\InsectSwarm", "target GUID arriving before native alpha must not overwrite a continuously visible mob's confirmed identity")
-assert(firstBar.healthText.text == "2.3к" and secondBar.healthText.text == "7.5к",
+assert(firstBar.healthText.text == "2.3k" and secondBar.healthText.text == "7.5k",
     "stale target alpha must keep native HP on both same-name plates")
 assert(not arrows(firstBar) and not arrows(secondBar), "stale target alpha must clear both target markers")
 first.alpha, second.alpha = 0.6, 1
 driver:OnUpdate(0.001)
-assert(not arrows(secondBar) and secondBar.healthText.text == "7.5к", "pending identity must keep native HP")
+assert(not arrows(secondBar) and secondBar.healthText.text == "7.5k", "pending identity must keep native HP")
 driver:OnUpdate(0.001)
-assert(not arrows(firstBar) and arrows(secondBar) and firstBar.healthText.text == "2.3к"
-    and secondBar.healthText.text == "8.6к", "settled target should supply HP and arrows only on B")
+assert(not arrows(firstBar) and arrows(secondBar) and firstBar.healthText.text == "2.3k"
+    and secondBar.healthText.text == "8.6k", "settled target should supply HP and arrows only on B")
 assert(#visible(firstBar) == 2 and #visible(secondBar) == 1, "switching targets must keep GUID-bound effects on both visible mobs")
 assert(visible(firstBar)[1].timer.text == "10" and visible(secondBar)[1].timer.text == "6", "same-name mobs need independent timers")
 
@@ -103,15 +103,15 @@ unitDebuffs.target, unitDebuffs.mouseover = firstEffects, firstEffects
 driver:OnEvent("UPDATE_MOUSEOVER_UNIT")
 driver:OnUpdate(0.001)
 assert(#visible(firstBar) == 0 and #visible(secondBar) == 0, "one GUID inferred on different plates must not transfer icons to the mouseover candidate")
-assert(not arrows(firstBar) and not arrows(secondBar) and firstBar.healthText.text == "2.3к"
-    and secondBar.healthText.text == "7.5к", "conflicting mouseover must fall back to native HP on both plates")
+assert(not arrows(firstBar) and not arrows(secondBar) and firstBar.healthText.text == "2.3k"
+    and secondBar.healthText.text == "7.5k", "conflicting mouseover must fall back to native HP on both plates")
 unitGUIDs.mouseover = nil
 mouseoverName, mouseoverAttackable = nil, false
 second.highlight:Hide()
 driver:OnEvent("UPDATE_MOUSEOVER_UNIT")
 driver:OnUpdate(0.001)
 assert(#visible(firstBar) == 2 and #visible(secondBar) == 1, "a transient conflict must preserve the other continuously visible mob without rehovering it")
-assert(arrows(firstBar) and firstBar.healthText.text == "2.5к")
+assert(arrows(firstBar) and firstBar.healthText.text == "2.5k")
 unitGUIDs.mouseover = "MOB-B"
 mouseoverHealth = 8600
 unitDebuffs.mouseover = secondEffects
@@ -120,12 +120,12 @@ second.highlight:Show()
 driver:OnEvent("UPDATE_MOUSEOVER_UNIT")
 driver:OnUpdate(0.001)
 assert(#visible(firstBar) == 2 and #visible(secondBar) == 1, "separate GUIDs should recover once both observations agree")
-assert(secondBar.healthText.text == "8.6к", "confirmed mouseover must restore live HP")
+assert(secondBar.healthText.text == "8.6k", "confirmed mouseover must restore live HP")
 targetName, targetAttackable = nil, false
 unitGUIDs.mouseover, mouseoverHealth = "MOB-A", 2450
 driver:OnEvent("UPDATE_MOUSEOVER_UNIT")
 driver:OnUpdate(0.001)
-assert(secondBar.healthText.text == "7.5к", "stale highlight must not give A's mouseover HP to B")
+assert(secondBar.healthText.text == "7.5k", "stale highlight must not give A's mouseover HP to B")
 targetName, targetAttackable = "Same enemy", true
 first.alpha, second.alpha = 0.6, 1
 unitGUIDs.target, unitGUIDs.mouseover = "MOB-B", nil
@@ -194,7 +194,7 @@ icons = visible(firstBar)
 assert(#icons == 8, "do not silently whitelist only moonkin DoTs")
 assert(icons[5].points.BOTTOMLEFT[4] == 30, "overflow should wrap above the HP row")
 for _, icon in ipairs(icons) do assert(icon.points.BOTTOMLEFT[3] + icon.width <= firstBar.width, "icon row exceeds HP width") end
-assert(firstBar.height == 7 and firstBar.anchor[5] == 11.5, "multiple aura rows shifted HP")
+assert(firstBar.height == 8 and firstBar.anchor[5] == 10, "multiple aura rows shifted HP")
 
 -- A non-expiring aura has no fake countdown.
 unitDebuffs.target = {aura("Permanent", 999, "player", 0, 0)}
@@ -232,16 +232,16 @@ driver:OnUpdate(0.001)
 driver:OnUpdate(0.001)
 first.alpha, second.alpha = 0.6, 1
 driver:OnUpdate(0.001)
-assert(not arrows(secondBar) and secondBar.healthText.text == "7.5к", "one changed observation must not transfer a binding")
+assert(not arrows(secondBar) and secondBar.healthText.text == "7.5k", "one changed observation must not transfer a binding")
 first.alpha, second.alpha = 1, 0.6
 driver:OnUpdate(0.001)
 first.alpha, second.alpha = 0.6, 1
 driver:OnUpdate(0.001)
-assert(not arrows(secondBar) and secondBar.healthText.text == "7.5к", "separate observations must not count as consecutive")
+assert(not arrows(secondBar) and secondBar.healthText.text == "7.5k", "separate observations must not count as consecutive")
 for i = 1, 6 do driver:OnUpdate(0.1) end
-assert(arrows(secondBar) and secondBar.healthText.text == "8.6к" and #visible(secondBar) == 1,
+assert(arrows(secondBar) and secondBar.healthText.text == "8.6k" and #visible(secondBar) == 1,
     "a stable new candidate must recover the target's HP, arrows and auras without hiding either plate")
-assert(not arrows(firstBar) and firstBar.healthText.text == "2.3к" and #visible(firstBar) == 0,
+assert(not arrows(firstBar) and firstBar.healthText.text == "2.3k" and #visible(firstBar) == 0,
     "the old inferred owner must release the GUID")
 """)
 print("PASS: own debuffs only; centered in-icon timers, independent GUIDs, refresh/removal/expiry/death, mouseover, conflicting identities, reuse, empty row, wrapping and unchanged HP.")

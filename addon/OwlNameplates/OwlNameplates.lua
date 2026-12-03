@@ -1,8 +1,8 @@
 local STYLE = assert(OwlStyle, "OwlNameplates requires OwlStyle")
-local BAR_HEIGHT = 7
+local BAR_HEIGHT = 8
 local BAR_WIDTH_SCALE = 0.81
-local NAME_OFFSET_Y = 10.5
-local HEALTH_FONT_SIZE = 9
+local NAME_OFFSET_Y = 9
+local HEALTH_FONT_SIZE = 10
 local HEALTH_FONT = STYLE.media.healthFont
 local UPDATE_INTERVAL = 0.1
 local DEBUFF_SIZE = 20
@@ -20,6 +20,7 @@ local TRACK_COLOR = STYLE.colors.track
 local BORDER_SIZE = 1
 local HOVER_OPACITY = 0.30
 local TARGET_ARROW_GAP = 6
+local TARGET_ARROW_SIZE = 18
 local AGGRO_COLOR = STYLE.colors.aggro
 local BORDER_TEXTURE = STYLE.media.border
 local DEFAULT_HEALTH_TEXTURE = STYLE.media.statusBar
@@ -313,18 +314,34 @@ local function HideOwlBar(state)
     if state.bar then state.bar:Hide() end
 end
 
+local function CreateTargetArrow(bar, mirrored)
+    local arrow = CreateFrame("Frame", nil, bar)
+    arrow:SetWidth(TARGET_ARROW_SIZE)
+    arrow:SetHeight(TARGET_ARROW_SIZE)
+    local coords = STYLE.iconTexCoords.targetChevron
+    for _, layer in ipairs({"BACKGROUND", "ARTWORK"}) do
+        local texture = arrow:CreateTexture(nil, layer)
+        texture:SetTexture(STYLE.media.unitFrameIcons)
+        if mirrored then
+            texture:SetTexCoord(coords[2], coords[1], coords[3], coords[4])
+        else
+            texture:SetTexCoord(unpack(coords))
+        end
+        texture:SetWidth(TARGET_ARROW_SIZE)
+        texture:SetHeight(TARGET_ARROW_SIZE)
+        local shadow = layer == "BACKGROUND"
+        texture:SetPoint("CENTER", arrow, "CENTER", 0, shadow and -1 or 0)
+        texture:SetVertexColor(unpack(shadow and TRACK_COLOR or STYLE.colors.selection))
+    end
+    return arrow
+end
+
 local function UpdateTargetArrows(state, selected)
     if selected and not state.leftArrow then
-        local left = state.bar:CreateFontString(nil, "OVERLAY")
-        local right = state.bar:CreateFontString(nil, "OVERLAY")
+        local left = CreateTargetArrow(state.bar, false)
+        local right = CreateTargetArrow(state.bar, true)
         left:SetPoint("RIGHT", state.bar, "LEFT", -TARGET_ARROW_GAP, 0)
         right:SetPoint("LEFT", state.bar, "RIGHT", TARGET_ARROW_GAP, 0)
-        for _, arrow in ipairs({left, right}) do
-            SetPlateTextFont(arrow, 12)
-            arrow:SetTextColor(unpack(STYLE.colors.selection))
-        end
-        left:SetText(">")
-        right:SetText("<")
         state.leftArrow, state.rightArrow = left, right
     end
     if state.leftArrow then
@@ -1219,12 +1236,10 @@ SlashCmdList.OWLTARGET = function()
         if plate:IsShown() and state.health:IsShown() then
             local name = state.name or FindPlateName(nil, plate:GetRegions()) or FindPlateName(nil, state.health:GetRegions())
             local text = name and name:GetText()
-            local font, size
-            if state.leftArrow then font, size = state.leftArrow:GetFont() end
             local red, green, blue = state.health:GetStatusBarColor()
-            DEFAULT_CHAT_FRAME:AddMessage(string.format("Plate %s | alpha=%.3f | nameMatch=%s | HP=%s | arrows=%s | font=%s %s | RGB=%.2f %.2f %.2f",
+            DEFAULT_CHAT_FRAME:AddMessage(string.format("Plate %s | alpha=%.3f | nameMatch=%s | HP=%s | arrows=%s | RGB=%.2f %.2f %.2f",
                 tostring(text), plate:GetAlpha(), tostring(text == targetName), tostring(state.bar and state.bar:IsShown()),
-                tostring(state.leftArrow and state.leftArrow:IsShown()), tostring(font), tostring(size), red, green, blue))
+                tostring(state.leftArrow and state.leftArrow:IsShown()), red, green, blue))
             count = count + 1
             if count == 8 then break end
         end

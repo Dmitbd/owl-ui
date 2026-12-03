@@ -31,7 +31,7 @@ assert(math.abs(bar.value - 0.4) < 0.000001 and bar.height == 14)
 assert(bar.iconImage:GetTexture() == "Interface\\Icons\\Fireball" and bar.iconFrame.width == 16 and bar.iconFrame.height == 16)
 assert(bar.anchor[1] == "TOPLEFT" and bar.anchor[2] == hp and bar.anchor[3] == "BOTTOMLEFT" and bar.anchor[5] == -7)
 assert(bar.nameText.anchor[2] == bar and bar.timeText.anchor[2] == bar)
-assert(hp.height == 7 and math.abs(hp.width-89.1)<0.000001 and hp.anchor[5] == 11.5, "castbar moved or resized HP")
+assert(hp.height == 8 and math.abs(hp.width-89.1)<0.000001 and hp.anchor[5] == 10, "castbar moved or resized HP")
 assert(first.cast.alpha == 0 and first.castBorder.alpha == 0 and first.castShield.alpha == 0 and first.castIcon.alpha == 0, "native cast art remains in its old position")
 for _, art in ipairs({first.castBorder, first.castShield, first.castIcon}) do
     art:SetAlpha(1); art:SetTexCoord(0,1,0,1); art:Show()

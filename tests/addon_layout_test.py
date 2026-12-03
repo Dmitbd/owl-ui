@@ -23,9 +23,10 @@ lua.execute('assert(OwlStyle.colors.class.HUNTER[1] == 145/255); assert(OwlStyle
 format_number = lua.globals().OwlStyle.FormatNumber
 assert format_number is not None, "OwlStyle must provide the common HP number formatter"
 for value, expected in (
-    (0, "0"), (999, "999"), (999.9, "999"), (1000, "1к"), (1050, "1.1к"), (1200, "1.2к"),
-    (15000, "15к"), (999949, "999.9к"), (999950, "1м"), (1000000, "1м"),
-    (1200000, "1.2м"), (999950000, "1млрд"), (1000000000, "1млрд"),
+    (0, "0"), (999, "999"), (999.9, "999"), (1000, "1k"), (1050, "1.1k"), (1200, "1.2k"),
+    (15000, "15k"), (999949, "999.9k"), (999950, "1m"), (1000000, "1m"),
+    (1200000, "1.2m"), (999949999, "999.9m"), (999950000, "1b"), (1000000000, "1b"),
+    (1250000000, "1.3b"), (2147483647, "2.1b"),
     (None, "—"), (float("nan"), "—"), (float("inf"), "—"), (float("-inf"), "—"),
     (-1, "—"), ("1200", "—"),
 ):
@@ -56,13 +57,19 @@ assert len(alpha) == width * height
 rows = [alpha[y * width:(y + 1) * width] for y in range(height)]
 if not descriptor & 0x20:
     rows.reverse()
-for row in range(3):
+for row in range(4):
     for col in range(4):
         cell = [line[col * 64:(col + 1) * 64] for line in rows[row * 64:(row + 1) * 64]]
+        if row == 3 and col == 3:
+            assert not any(any(line) for line in cell), "Unused atlas cells must stay transparent"
+            continue
         assert any(any(line) for line in cell), (row, col, "empty icon cell")
         assert not any(cell[0]) and not any(cell[-1]) and all(not line[0] and not line[-1] for line in cell), (
             row, col, "icon cell requires transparent padding")
-assert not any(any(line) for line in rows[192:]), "The unused atlas row must stay transparent"
+for key, expected in (("threatGauge", (0, .25, .75, 1)), ("threatNeedle", (.25, .5, .75, 1)),
+                      ("targetChevron", (.5, .75, .75, 1))):
+    coords = lua.globals().OwlStyle.iconTexCoords[key]
+    assert tuple(coords[index] for index in range(1, 5)) == expected, "Artwork must select its own atlas cell"
 
 bar_atlas_path = lua.globals().OwlStyle.media.unitFrameBar
 assert isinstance(bar_atlas_path, str), "OwlStyle must provide the bundled threat bar atlas"

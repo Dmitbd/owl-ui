@@ -37,9 +37,9 @@ end
 driver:OnUpdate(0.001)
 for _, plate in ipairs(children) do
     local bar=plate.health.bars[1]
-    assert(bar and bar:IsShown() and bar.height==7 and bar.borderFrame,
+    assert(bar and bar:IsShown() and bar.height==8 and bar.borderFrame,
         plate.class..": first appearance without unit used the old frame")
-    assert(math.abs(bar.width-89.1)<0.000001 and bar.anchor[5]==11.5)
+    assert(math.abs(bar.width-89.1)<0.000001 and bar.anchor[5]==10)
     assert(not plate.name:IsShown() and not plate.level:IsShown(),plate.class..": name/level not suppressed")
     assertClassColor(plate,bar)
     assert(plate.border.alpha==0 and plate.cast.alpha==0)
@@ -60,12 +60,12 @@ targetName,targetAttackable,targetReaction,unitGUIDs.target="Player-"..player.cl
 driver:OnEvent("PLAYER_TARGET_CHANGED")
 driver:OnUpdate(0.2)
 assertClassColor(player,bar)
-assert(findLabel(bar,">").visible,"selected player lost target arrows")
+assert(findArrow(bar, "left").visible,"selected player lost target arrows")
 targetName,targetAttackable,targetReaction,unitGUIDs.target=nil,false,nil,nil
 driver:OnEvent("PLAYER_TARGET_CHANGED")
 driver:OnUpdate(0.001)
 assertClassColor(player,bar)
-assert(not findLabel(bar,">").visible)
+assert(not findArrow(bar, "left").visible)
 player.visible=false; player:OnHide()
 assert(not bar:IsShown() and player.border.alpha==0 and player.name.alpha==0)
 player.visible=true; player:OnShow()
