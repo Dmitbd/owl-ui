@@ -31,7 +31,29 @@ OwlStyle = {
         border = "interface\\tooltips\\nameplate-border",
         unitFrameIcons = "Interface\\AddOns\\OwlStyle\\Media\\Icons\\UnitFrames.tga",
         unitFrameBar = "Interface\\AddOns\\OwlStyle\\Media\\Textures\\UnitFrameBar.tga",
+        raidTargetIcons = "Interface\\TargetingFrame\\UI-RaidTargetingIcons",
+        petHappiness = "Interface\\PetPaperDollFrame\\UI-PetHappiness",
     },
+}
+
+OwlStyle.readyCheckTextures = {
+    ready = "Interface\\RaidFrame\\ReadyCheck-Ready",
+    notready = "Interface\\RaidFrame\\ReadyCheck-NotReady",
+    waiting = "Interface\\RaidFrame\\ReadyCheck-Waiting",
+}
+
+-- Visible pixel bounds (left, right, top, bottom) in each 64x64 client texture.
+OwlStyle.pvpIcons = {
+    Alliance = {texture = "Interface\\TargetingFrame\\UI-PVP-Alliance", bounds = {7/64, 33/64, 2/64, 41/64}},
+    Horde = {texture = "Interface\\TargetingFrame\\UI-PVP-Horde", bounds = {1/64, 39/64, 1/64, 39/64}},
+    FFA = {texture = "Interface\\TargetingFrame\\UI-PVP-FFA", bounds = {7/64, 33/64, 0, 41/64}},
+}
+
+-- The stock happiness atlas orders its faces from happy to unhappy.
+OwlStyle.petHappinessTexCoords = {
+    {48/128, 72/128, 0, 23/64},
+    {24/128, 48/128, 0, 23/64},
+    {0, 24/128, 0, 23/64},
 }
 
 local colors = OwlStyle.colors

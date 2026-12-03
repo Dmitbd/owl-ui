@@ -64,6 +64,7 @@ function methods:Hide() protected(self); setShown(self, false) end
 function methods:SetTexture(texture) self.texture = texture end
 function methods:SetTexCoord(...) self.texCoord = {...} end
 function methods:SetVertexColor(...) self.color = {...} end
+function methods:SetBlendMode(mode) self.blend = mode end
 function methods:SetStatusBarTexture(texture) self.texture = texture end
 function methods:SetStatusBarColor(...) self.color = {...} end
 function methods:SetMinMaxValues(minimum, maximum) self.maximum = maximum end
@@ -134,6 +135,8 @@ setmetatable(units, {__index = function(self, unit)
     end
 end})
 group, flags = {}, {}
+local now = 0
+function GetTime() return now end
 function UnitExists(unit) return units[unit] ~= nil end
 function UnitIsPlayer(unit) return units[unit].class ~= nil end
 function UnitIsConnected(unit) return not units[unit].offline end
@@ -158,7 +161,10 @@ function UnitPowerMax(unit, powerType)
 end
 function UnitClass(unit) return "class name", units[unit].class end
 function UnitReaction(unit, reference) return units[unit].reaction end
-function UnitIsUnit(a, b) return units[a] and units[a] == units[b] end
+function UnitIsUnit(a, b)
+    assert(type(a) == "string" and type(b) == "string", "expected unit tokens")
+    return units[a] and units[a] == units[b]
+end
 function UnitName(unit) return units[unit].name, units[unit].realm end
 function UnitLevel(unit)
     assert(unit ~= "targettarget" and unit ~= "pet", "the compact bars do not need unit levels")
@@ -171,7 +177,24 @@ function SetRaidTargetIconTexture(texture, index)
     texture:SetTexCoord(x, x + .25, y, y + .25)
 end
 function UnitCanAttack(_, unit) return units[unit].reaction <= 4 end
-function UnitAffectingCombat(unit) return combat end
+function UnitAffectingCombat(unit)
+    if unit == "player" then return combat end
+    return units[unit] and units[unit].combat
+end
+function UnitIsPVPFreeForAll(unit) return units[unit] and units[unit].ffa end
+function UnitIsPVP(unit) return units[unit] and units[unit].pvp end
+function UnitFactionGroup(unit) return units[unit] and units[unit].faction end
+function UnitGUID(unit) return units[unit] and units[unit].guid end
+function UnitInParty(unit) return units[unit] and units[unit].inParty end
+function UnitInRaid(unit) return units[unit] and units[unit].raidIndex end
+function GetReadyCheckStatus(unit) return units[unit] and units[unit].readyStatus end
+function GetReadyCheckTimeLeft() return math.max(0, (group.readyUntil or now) - now) end
+function IsPetAttackActive() return units.pet and units.pet.attacking end
+function HasPetUI() return units.pet ~= nil, units.pet and units.pet.hunter end
+function GetPetHappiness()
+    local happiness = units.pet and units.pet.happiness
+    if happiness then return happiness, ({75, 100, 125})[happiness], 0 end
+end
 function IsResting() return flags.resting end
 function UnitIsAFK(unit) return flags.afk end
 function UnitIsDND(unit) return flags.dnd end
@@ -327,6 +350,24 @@ function healthbar(unit)
         if child.kind == "StatusBar" then return child end
     end
 end
+function indicator(unit, x, y)
+    local button = panel(unit)
+    local function find(owner)
+        for _, objects in ipairs({owner.regions, owner.children}) do
+            for _, region in ipairs(objects) do
+                local point, parent, relative, dx, dy = region:GetPoint()
+                if point == "TOPLEFT" and parent == button and relative == "TOPLEFT" and dx == x and dy == y then
+                    return region
+                end
+            end
+        end
+        for _, child in ipairs(owner.children) do
+            local region = find(child)
+            if region then return region end
+        end
+    end
+    return find(button)
+end
 function playerResource()
     for _, frame in ipairs(frames) do
         if frame.kind == "Frame" and frame.parent == panel("player") then
@@ -358,12 +399,13 @@ function check_target_resource_layout(expectedWidth, showText)
     assert(bar:GetParent() == target and not bar.mouse and bar:IsVisible())
     assert(anchor == "TOP" and reference == target and relativeAnchor == "BOTTOM" and x == 0 and y == 5,
         "the centered resource bar must straddle the lower HP edge")
-    assert(close(bar:GetWidth(), expectedWidth) and bar:GetHeight() == 10)
-    assert(select(4, amount:GetPoint()) == 6 and select(4, level:GetPoint()) == -6,
-        "HP and level must keep their original anchors")
+    assert(close(bar:GetWidth(), expectedWidth) and bar:GetHeight() == 10,
+        "target resource width: expected " .. expectedWidth .. ", got " .. bar:GetWidth())
+    assert(select(4, amount:GetPoint()) == 6 and select(4, level:GetPoint()) == -12,
+        "HP keeps its anchor while level uses the mirrored twelve-unit inset")
     local left = (target:GetWidth() - bar:GetWidth()) / 2
     assert(left + 0.0001 >= 12 + amount:GetStringWidth()
-        and left + 0.0001 >= 12 + level:GetStringWidth(), "the bar must clear both labels by six units")
+        and left + 0.0001 >= 18 + level:GetStringWidth(), "the bar must clear both labels by six units")
     local textPoint, textOwner, textRelative, tx, ty = bar.amount:GetPoint()
     assert(textPoint == "BOTTOM" and textOwner == bar and textRelative == "BOTTOM" and tx == 0 and ty == 0)
     assert(bar.amount.font[1] == OwlStyle.media.healthFont
@@ -432,19 +474,35 @@ function check_threat(percent, r, g, b)
     local textPoint, textOwner, textRelative, tx, ty = gauge.text:GetPoint()
     assert(textPoint == "LEFT" and textOwner == gauge and textRelative == "LEFT" and tx == 32 and ty == 0)
     assert(close(gauge:GetWidth(), 32 + 36 * (fontWidthScale or 1)), "the row must reserve room for 100%")
+    assert(gauge.glows and #gauge.glows > 0, "threat icon and number need a colored halo")
+    local glowTextures = {}
+    for _, glow in ipairs(gauge.glows) do
+        assert(glow.text.text == gauge.text.text and glow.text.color[1] == r/255
+            and glow.text.color[2] == g/255 and glow.text.color[3] == b/255,
+            "the percentage halo must use the current threat color")
+        assert(glow.text.color[4] >= 0 and glow.text.color[4] <= 1
+            and ((percent == 0 and glow.text.color[4] == 0) or (percent > 0 and glow.text.color[4] > 0)))
+        for _, texture in ipairs({glow.face, glow.needle}) do
+            glowTextures[texture] = true
+            assert(texture.blend == "ADD" and texture.color[1] == r/255
+                and texture.color[2] == g/255 and texture.color[3] == b/255
+                and texture.color[4] == glow.text.color[4], "gauge halo must match the percentage halo")
+        end
+        for i = 1, 8 do assert(glow.needle.texCoord[i] == gauge.needle.texCoord[i]) end
+    end
     local textureCount = 0
     for _, region in ipairs(gauge.regions) do
-        if region.kind == "Texture" then
+        if region.kind == "Texture" and not glowTextures[region] then
             textureCount = textureCount + 1
             local isShadow = region == gauge.faceShadow or region == gauge.needleShadow
             assert(isShadow or region == gauge.face or region == gauge.needle)
             local anchor, owner, relativeAnchor, rx, ry = region:GetPoint()
             assert(region:IsVisible() and region.texture == OwlStyle.media.unitFrameIcons
                 and anchor == "LEFT" and owner == gauge and relativeAnchor == "LEFT" and rx == 0
-                and ry == (isShadow and -1 or 0)
+                and ry == (isShadow and -6.25 or -5.25)
                 and region.width == 28 and region.height == 28)
             if isShadow then
-                assert(region.layer == "BACKGROUND"
+                assert(region.layer == "BORDER"
                     and region.color[1] == 27/255 and region.color[2] == 16/255 and region.color[3] == 19/255)
             else
                 assert(region.color[1] == r/255 and region.color[2] == g/255 and region.color[3] == b/255)
@@ -478,6 +536,7 @@ function resize(height)
 end
 local watchElapsed = 0
 function advance_time(elapsed)
+    now = now + elapsed
     watchElapsed = watchElapsed + elapsed
     if watchElapsed >= .2 then
         watchElapsed = 0
@@ -738,16 +797,16 @@ assert(label("target", "LEFT", "BOTTOMLEFT").text == "186.4k"
 assert(label("player", "BOTTOMLEFT", "TOPLEFT").text == "Сова")
 local target = panel("target")
 assert(target.name.text ~= "" and target.ellipsis:IsVisible())
-check_target_resource_layout(168, true)
+check_target_resource_layout(164, true)
 check_target_resource("4.5k", .75, 79, 115, 161)
 check_threat(67, 143, 150, 153)
 fontWidthScale = 1.2
 dispatch("CVAR_UPDATE", "UISCALE")
-check_target_resource_layout(160, true)
+check_target_resource_layout(148, true)
 check_threat(67, 143, 150, 153)
 fontWidthScale = 1
 dispatch("CVAR_UPDATE", "UISCALE")
-check_target_resource_layout(168, true)
+check_target_resource_layout(164, true)
 check_threat(67, 143, 150, 153)
 for _, key in ipairs({"leader", "loot", "damage", "combat"}) do
     assert(panel("player").icons[key]:IsVisible(), "preview icon missing: " .. key)
@@ -855,30 +914,34 @@ local _, _, _, slotX, slotY = ellipsis:GetPoint()
 assert(slotX == -6 and slotY == 3)
 assert(level.text == "lv |cffc7404085|r", "hostile level uses the red Wrath difficulty step")
 check_threat(67, 217, 196, 92)
-check_target_resource_layout(168, true)
+check_target_resource_layout(164, true)
 check_target_resource("4.5k", .75, 79, 115, 161)
 fontWidthScale = 1.6
 dispatch("CVAR_UPDATE", "UISCALE")
-check_target_resource_layout(128, true)
+check_target_resource_layout(116, true)
 check_threat(67, 217, 196, 92)
 units.target.level = 9
 dispatch("UNIT_LEVEL", "target")
-check_target_resource_layout(153.6, true)
+check_target_resource_layout(141.6, true)
 units.target.hp, units.target.max = 312300000, 412400000
 dispatch("UNIT_HEALTH", "target")
 check_target_resource_layout(134.4, true)
 local rowWidth = threat:GetWidth()
+local previousGlow = -1
 for value = 0, 100 do
     units.target.threat.scaled = value
     dispatch("UNIT_THREAT_SITUATION_UPDATE", "player")
     check_threat(value, 217, 196, 92)
     assert(threat:GetWidth() == rowWidth, "digit changes cannot move the gauge")
+    local glow = threat.glows[1].face.color[4]
+    assert(glow > previousGlow, "the threat halo must strengthen as the percentage rises")
+    previousGlow = glow
 end
 units.target.hp, units.target.max = 15000, 20000
 dispatch("UNIT_HEALTH", "target")
 units.target.level = 85
 dispatch("UNIT_LEVEL", "target")
-fontWidthScale = 3.15
+fontWidthScale = 3.0
 dispatch("CVAR_UPDATE", "UISCALE")
 check_target_resource_layout(4, false)
 fontWidthScale = 3.2
@@ -887,7 +950,7 @@ assert(not target.resource:IsVisible() and not target.resource.amount:IsVisible(
     "the resource track must hide if it cannot clear HP and level")
 fontWidthScale = 1.6
 dispatch("DISPLAY_SIZE_CHANGED")
-check_target_resource_layout(128, true)
+check_target_resource_layout(116, true)
 check_target_resource("4.5k", .75, 79, 115, 161)
 
 units.target.name = "Ши"
@@ -910,11 +973,11 @@ assert(level.text == "lv |cffb56e4585|r" and label("player", "LEFT", "BOTTOMLEFT
 units.target.level = 9
 dispatch("PLAYER_LEVEL_UP")
 assert(level.text == "lv |cff8f96999|r")
-check_target_resource_layout(153.6, true)
+check_target_resource_layout(141.6, true)
 units.target.level = -1
 dispatch("UNIT_LEVEL", "target")
 assert(level.text == "lv |cffc74040??|r")
-check_target_resource_layout(128, true)
+check_target_resource_layout(116, true)
 fontWidthScale = 1
 dispatch("DISPLAY_SIZE_CHANGED")
 units.target = {hp = 15000, max = 20000, name = "Хранитель", level = 83, reaction = 2,
@@ -922,7 +985,7 @@ units.target = {hp = 15000, max = 20000, name = "Хранитель", level = 83
     threat = {status = 1, scaled = 67}}
 dispatch("PLAYER_TARGET_CHANGED")
 assert(level.text:match("83|r$"))
-check_target_resource_layout(168, true)
+check_target_resource_layout(164, true)
 check_target_resource("61", .61, 217, 196, 92)
 check_threat(67, 217, 196, 92)
 
@@ -1093,8 +1156,13 @@ local playerLevel = label("player", "LEFT", "BOTTOMLEFT")
 local _, _, _, levelX, _ = playerLevel:GetPoint()
 local statusLeft, statusRight = centeredStatuses()
 local playerHealth = label("player", "RIGHT", "BOTTOMRIGHT")
-assert(icons.damage.width == 18 and icons.damage.height == 18 and roleY == 9)
-assert(roleX + 18 < levelX and levelX + playerLevel:GetStringWidth() < statusLeft)
+local point, parent, relative = icons.damage:GetPoint()
+assert(point == "TOPLEFT" and parent == player and relative == "TOPLEFT" and roleX == -7 and roleY == -21
+    and icons.damage.width == 18 and icons.damage.height == 18 and levelX == 12,
+    "the custom role silhouette must move to the selected slot while the level keeps its inset")
+local _, _, _, targetLevelX = panel("target").level:GetPoint()
+assert(levelX == -targetLevelX and levelX + playerLevel:GetStringWidth() < statusLeft,
+    "player level must mirror the target edge inset and stay clear of centered statuses")
 assert(statusRight < player.width - 6 - playerHealth:GetStringWidth())
 """)
 
@@ -1440,10 +1508,11 @@ for _, frame in ipairs({compact, unpack(compact.children)}) do
         if region.texture == "Interface\\TargetingFrame\\UI-RaidTargetingIcons" then mark = region end
     end
 end
-assert(mark and mark:GetWidth() == 18 and mark:GetHeight() == 18)
-assert(mark:GetParent() == health and mark.layer == "OVERLAY", "the raid mark must draw above the HP fill")
+assert(mark and mark:GetWidth() == 22 and mark:GetHeight() == 22)
+assert(mark:GetParent():GetFrameLevel() > health:GetFrameLevel() and mark.layer == "OVERLAY",
+    "the raid mark must draw above the HP fill")
 point, parent, relative, x, y = mark:GetPoint()
-assert(point == "CENTER" and parent == compact and relative == "BOTTOM" and x == 0 and y == 0)
+assert(point == "TOPLEFT" and parent == compact and relative == "TOPLEFT" and x == 59 and y == -7)
 assert(not compact:IsVisible() and not mark.shown and name.text == "" and health.value == 0)
 
 local unit = {name = string.rep("Ш", 12), hp = 750, max = 1000, reaction = 2, raidMark = 1}
@@ -1707,15 +1776,15 @@ local function checkLabel(text, size, anchor, owner, relativeAnchor, inset, offs
 end
 checkLabel(name, 14, "BOTTOMRIGHT", pet, "TOPRIGHT", -4, 3)
 checkLabel(amount, 12, "LEFT", pet, "TOPLEFT", 4, 0)
-assert(mark:GetParent() == pet.raidMarkLayer and mark.layer == "OVERLAY"
-    and mark:GetWidth() == 18 and mark:GetHeight() == 18)
-assert(pet.raidMarkLayer:GetParent() == pet and not pet.raidMarkLayer.mouse
-    and pet.raidMarkLayer:GetFrameLevel() > health:GetFrameLevel()
-    and pet.raidMarkLayer:GetFrameLevel() > resource.fill:GetFrameLevel(),
+local layer = mark:GetParent()
+assert(mark.layer == "OVERLAY" and mark:GetWidth() == 22 and mark:GetHeight() == 22)
+assert(layer:GetParent() == pet and not layer.mouse
+    and layer:GetFrameLevel() > health:GetFrameLevel()
+    and layer:GetFrameLevel() > resource.fill:GetFrameLevel(),
     "pet raid marker must render over both HP and resource fills")
 assert(mark.texture == "Interface\\TargetingFrame\\UI-RaidTargetingIcons")
 point, parent, relative, x, y = mark:GetPoint()
-assert(point == "CENTER" and parent == pet and relative == "BOTTOM" and x == 0 and y == 0)
+assert(point == "TOPLEFT" and parent == pet and relative == "TOPLEFT" and x == 56 and y == 10)
 point, parent, relative, x, y = resource:GetPoint()
 assert(point == "TOPLEFT" and parent == pet and relative == "BOTTOMLEFT" and x == 0 and y == 0)
 assert(resource:GetWidth() == pet:GetWidth() * .7 and resource:GetHeight() == 8
@@ -1791,9 +1860,357 @@ assert(amount.text == "0" and health.value == 0)
 unit.raidMark = 8
 dispatch("RAID_TARGET_UPDATE")
 assert(mark:IsVisible() and mark.texCoord[1] == .75 and mark.texCoord[3] == .25)
+assert(name.text == "ШШШ..." and name:GetStringWidth() <= 54,
+    "a long right-aligned name must fit to the right of the overlapping pet mark")
 unit.raidMark = 0
 dispatch("RAID_TARGET_UPDATE")
 assert(not mark.shown and mark.index == nil)
+assert(name.text == string.rep("Ш", 9) .. "..." and name:GetStringWidth() <= 132,
+    "removing the mark must restore the full width of the same name")
 """)
 
-print("PASS: Lua 5.1; OwlUnitFrames HP, resources, names, difficulty, threat gauge, group/status icons, compact target-of-target and pet, secure visibility and preview.")
+def check_main_raid_marks():
+    lua = new_session()
+    finish_loading(lua)
+    lua.execute(r"""
+local player, target = panel("player"), panel("target")
+local playerMark, targetMark = indicator("player", 67, -11), indicator("target", 189, -11)
+assert(playerMark and targetMark, "main panels need raid marks in their selected slots")
+local _, _, _, px, py = playerMark:GetPoint()
+local _, _, _, tx, ty = targetMark:GetPoint()
+assert(px + playerMark.width == player.width - tx and py == ty,
+    "the player raid mark must mirror the target mark horizontally and keep the same height")
+local atlas = "Interface\\TargetingFrame\\UI-RaidTargetingIcons"
+local _, resourceFill = playerResource()
+for _, entry in ipairs({{playerMark, player, resourceFill}, {targetMark, target, target.level:GetParent()}}) do
+    local mark, button, top = unpack(entry)
+    local layer = mark:GetParent()
+    assert(mark.texture == atlas and mark.layer == "OVERLAY" and mark.width == 24 and mark.height == 24)
+    assert(layer:GetParent() == button and not layer.mouse and layer:GetFrameLevel() > top:GetFrameLevel())
+    assert(not mark.shown)
+end
+local frames = created_frame_count()
+local textureCounts = {#playerMark.parent.regions, #targetMark.parent.regions}
+combat = true
+units.player.raidMark = 4
+dispatch("RAID_TARGET_UPDATE")
+assert(playerMark:IsVisible() and playerMark.texCoord[1] == .75 and playerMark.texCoord[3] == 0
+    and not targetMark.shown, "the player mark must update without a target in combat")
+units.target = {hp = 100, max = 100, reaction = 2, raidMark = 6}
+advance_time(.2)
+assert(target:IsVisible() and targetMark:IsVisible() and targetMark.texCoord[1] == .25
+    and targetMark.texCoord[3] == .25, "the target mark must load on its first secure show")
+units.target = {hp = 100, max = 100, reaction = 2}
+dispatch("PLAYER_TARGET_CHANGED")
+assert(not targetMark.shown and playerMark:IsVisible())
+units.target.raidMark = 2
+dispatch("RAID_TARGET_UPDATE")
+assert(targetMark:IsVisible() and targetMark.texCoord[1] == .25 and targetMark.texCoord[3] == 0)
+units.target = nil
+advance_time(.2)
+assert(not targetMark.shown, "the old mark must clear when the secure watch hides an absent target")
+units.player.raidMark = nil
+dispatch("RAID_TARGET_UPDATE")
+assert(not playerMark.shown and not targetMark.shown)
+assert(created_frame_count() == frames and #playerMark.parent.regions == textureCounts[1]
+    and #targetMark.parent.regions == textureCounts[2], "marker changes must reuse the original frames and textures")
+""")
+
+
+def check_player_pvp():
+    lua = new_session()
+    finish_loading(lua)
+    lua.execute(r"""
+local pvp = indicator("player", -10, 5)
+assert(pvp and pvp.width == 22 and pvp.height == 22 and not pvp.mouse,
+    "the player needs a noninteractive PvP slot at the selected position")
+local texture = pvp.regions[1]
+assert(texture and pvp:GetFrameLevel() > healthbar("player"):GetFrameLevel())
+local function checkIcon(suffix, width, height, u1, u2, v1, v2)
+    assert(texture:IsVisible() and texture.texture == "Interface\\TargetingFrame\\UI-PVP-" .. suffix)
+    local point, parent, relative, x, y = texture:GetPoint()
+    assert(point == "CENTER" and parent == pvp and relative == "CENTER" and x == 0 and y == 0)
+    assert(math.abs(texture.width - width) < .001 and math.abs(texture.height - height) < .001)
+    assert(texture.texCoord[1] == u1 and texture.texCoord[2] == u2 and texture.texCoord[3] == v1
+        and texture.texCoord[4] == v2, "native artwork must use its visible bounds")
+end
+units.player.faction = "Alliance"
+dispatch("UNIT_FACTION", "player")
+assert(not texture:IsVisible() and not texture.texture, "faction alone must not show a PvP icon")
+units.player.pvp = true
+dispatch("UNIT_FACTION", "player")
+checkIcon("Alliance", 14.666667, 22, 7/64, 33/64, 2/64, 41/64)
+units.player.faction = "Horde"
+dispatch("UNIT_FACTION", "player")
+checkIcon("Horde", 22, 22, 1/64, 39/64, 1/64, 39/64)
+units.player.ffa = true
+dispatch("PLAYER_FLAGS_CHANGED", "player")
+checkIcon("FFA", 13.95122, 22, 7/64, 33/64, 0, 41/64)
+units.player.pvp = false
+dispatch("UNIT_FACTION", "player")
+assert(texture:IsVisible(), "the free-for-all flag applies independently")
+units.player.ffa = false
+dispatch("UNIT_FACTION", "player")
+assert(not texture:IsVisible() and not texture.texture)
+units.player.pvp, units.player.faction = true, "Neutral"
+dispatch("UNIT_FACTION", "player")
+assert(not texture:IsVisible(), "unknown faction cannot resolve to a stock PvP texture")
+units.player = nil
+dispatch("UNIT_FACTION", "player")
+assert(not texture:IsVisible() and not texture.texture)
+""")
+
+
+def check_ready_check():
+    lua = new_session()
+    lua.execute(r"""
+group.party, group.readyUntil = 2, 20
+units.player.guid, units.player.readyStatus = "self", "ready"
+partyMember = {guid = "member", class = "MAGE", hp = 100, max = 100, reaction = 5,
+    readyStatus = "waiting", inParty = true}
+units.target = partyMember
+""")
+    finish_loading(lua)
+    lua.execute(r"""
+local playerReady, targetReady = indicator("player", 124, 21), indicator("target", 68, 16)
+assert(playerReady and targetReady, "ready-check art must occupy the selected slots after reload")
+for _, icon in ipairs({playerReady, targetReady}) do assert(icon.width == 32 and icon.height == 32) end
+local function checkReady(icon, suffix)
+    assert(icon:IsVisible() and icon.texture == "Interface\\RaidFrame\\ReadyCheck-" .. suffix)
+end
+checkReady(playerReady, "Ready")
+checkReady(targetReady, "Waiting")
+combat = true
+partyMember.readyStatus = "notready"
+dispatch("READY_CHECK_CONFIRM", "party1", 0)
+checkReady(targetReady, "NotReady")
+partyMember.offline = true
+dispatch("UNIT_HEALTH", "target")
+assert(not targetReady.shown)
+partyMember.offline = false
+dispatch("READY_CHECK_CONFIRM", "party1", 0)
+checkReady(targetReady, "NotReady")
+units.target = {guid = "stranger", class = "MAGE", hp = 100, max = 100, reaction = 5, readyStatus = "ready"}
+dispatch("PLAYER_TARGET_CHANGED")
+assert(not targetReady.shown, "ready status only applies to the selected player in our group")
+units.target.class, units.target.inParty = nil, true
+dispatch("PLAYER_TARGET_CHANGED")
+assert(not targetReady.shown, "non-player units cannot display a ready status")
+units.target = units.player
+dispatch("PLAYER_TARGET_CHANGED")
+checkReady(targetReady, "Ready")
+group.party, group.raid = 0, 3
+partyMember.inParty, partyMember.raidIndex = false, 2
+units.target = partyMember
+dispatch("PLAYER_TARGET_CHANGED")
+checkReady(targetReady, "NotReady")
+units.player.readyStatus, partyMember.readyStatus = "waiting", "ready"
+dispatch("READY_CHECK_CONFIRM", "raid2", 1)
+group.readyUntil, units.player.readyStatus, partyMember.readyStatus = 0, nil, nil
+dispatch("READY_CHECK_FINISHED", true)
+checkReady(playerReady, "NotReady")
+checkReady(targetReady, "Ready")
+units.target = {guid = "replacement", class = "MAGE", hp = 100, max = 100, reaction = 5, raidIndex = 3}
+dispatch("PLAYER_TARGET_CHANGED")
+assert(not targetReady.shown, "an eligible replacement cannot inherit the prior target's result")
+units.target = nil
+dispatch("PLAYER_TARGET_CHANGED")
+units.target = partyMember
+dispatch("PLAYER_TARGET_CHANGED")
+assert(targetReady:IsVisible() and targetReady.texture == "Interface\\RaidFrame\\ReadyCheck-Ready",
+    "reselecting the same group member must restore their result during the hold")
+units.target = nil
+dispatch("PLAYER_TARGET_CHANGED")
+advance_time(9)
+checkReady(playerReady, "NotReady")
+advance_time(2)
+assert(not playerReady.shown and not targetReady.shown, "a result must expire with the target panel hidden")
+group.readyUntil, units.player.readyStatus = GetTime() + 30, "waiting"
+dispatch("READY_CHECK", "party1", 30)
+checkReady(playerReady, "Waiting")
+group.raid = 0
+dispatch("RAID_ROSTER_UPDATE")
+assert(not playerReady.shown and not targetReady.shown, "leaving the group must clear the check")
+dispatch("READY_CHECK_FINISHED")
+assert(not playerReady.shown, "a finish for the departed group cannot restore results")
+group.party, group.readyUntil = 1, GetTime() + 30
+dispatch("READY_CHECK", "party1", 30)
+checkReady(playerReady, "Waiting")
+dispatch("PLAYER_LEAVING_WORLD")
+assert(not playerReady.shown, "the active check must clear during world transitions")
+group.readyUntil, units.player.readyStatus = 0, "ready"
+dispatch("PLAYER_ENTERING_WORLD")
+assert(not playerReady.shown, "entering the world must ignore stale status from a finished check")
+""")
+
+
+def check_ready_check_deselected_before_finish():
+    for token, away, initial, answer in (
+        ("party1", "none", "ready", "ready"),
+        ("raid2", "npc", "waiting", "ready"),
+        ("party1", "self", "waiting", "notready"),
+    ):
+        lua = new_session()
+        lua.globals().rosterToken = token
+        lua.globals().awayTarget = away
+        lua.globals().initialReady = initial
+        lua.globals().finalReady = answer
+        lua.execute(r"""
+group.party, group.raid, group.readyUntil = 1, 0, 30
+if rosterToken == "raid2" then group.party, group.raid = 0, 3 end
+units.player.guid, units.player.readyStatus = "self", "ready"
+member = {guid = "member", class = "MAGE", hp = 100, max = 100, reaction = 5,
+    readyStatus = initialReady, inParty = group.party > 0, raidIndex = group.raid > 0 and 2 or nil}
+units[rosterToken], units.target = member, member
+""")
+        finish_loading(lua)
+        lua.execute(r"""
+local icon = indicator("target", 68, 16)
+assert(icon:IsVisible(), "the member's initial response must be observed")
+if awayTarget == "self" then units.target = units.player
+elseif awayTarget == "npc" then units.target = {hp = 100, max = 100, reaction = 2}
+else units.target = nil end
+dispatch("PLAYER_TARGET_CHANGED")
+member.readyStatus = finalReady
+dispatch("READY_CHECK_CONFIRM", rosterToken, finalReady == "ready" and 1 or 0)
+group.readyUntil, units.player.readyStatus, member.readyStatus = 0, nil, nil
+dispatch("READY_CHECK_FINISHED")
+units.target = member
+dispatch("PLAYER_TARGET_CHANGED")
+local suffix = finalReady == "ready" and "Ready" or "NotReady"
+assert(icon:IsVisible() and icon.texture == "Interface\\RaidFrame\\ReadyCheck-" .. suffix,
+    "a member deselected before finish must retain their response, including later roster confirmations")
+units.target = nil
+dispatch("PLAYER_TARGET_CHANGED")
+group.readyUntil, units.player.readyStatus = GetTime() + 30, "waiting"
+dispatch("READY_CHECK", "player", 30)
+units.target = member
+dispatch("PLAYER_TARGET_CHANGED")
+assert(not icon.shown, "a new check must not reuse a deselected member's previous result")
+""")
+
+
+def check_ready_check_after_roster_load():
+    for event in ("PARTY_MEMBERS_CHANGED", "RAID_ROSTER_UPDATE", "READY_CHECK_CONFIRM"):
+        lua = new_session()
+        lua.execute('units.player.readyStatus = "waiting"')
+        finish_loading(lua)
+        lua.globals().rosterEvent = event
+        lua.execute(r"""
+local ready = indicator("player", 124, 21)
+assert(not ready.shown, "the group roster is unavailable at world entry")
+group.party, group.readyUntil = 1, GetTime() + 30
+dispatch(rosterEvent, "party1", 1)
+assert(ready:IsVisible() and ready.texture == "Interface\\RaidFrame\\ReadyCheck-Waiting",
+    "a late roster or confirmation must restore an active native check")
+dispatch("READY_CHECK_FINISHED")
+assert(ready:IsVisible() and ready.texture == "Interface\\RaidFrame\\ReadyCheck-NotReady")
+advance_time(11)
+dispatch("PARTY_MEMBERS_CHANGED")
+dispatch("READY_CHECK_CONFIRM", "party1", 1)
+assert(not ready.shown, "a stale native time-left value must not reopen an expired result")
+group.readyUntil = GetTime() + 30
+dispatch("READY_CHECK", "party1", 30)
+assert(ready:IsVisible() and ready.texture == "Interface\\RaidFrame\\ReadyCheck-Waiting")
+group.party = 0
+dispatch("PARTY_MEMBERS_CHANGED")
+group.party = 1
+dispatch("PARTY_MEMBERS_CHANGED")
+dispatch("READY_CHECK_CONFIRM", "party1", 1)
+assert(not ready.shown, "rejoining a group must not recover a check cleared on departure")
+""")
+
+
+def check_pet_status_and_indicator_preview():
+    lua = new_session()
+    lua.execute(r"""
+units.pet = {guid = "cat", name = "Рысь", hp = 750, max = 1000, reaction = 5,
+    hunter = true, happiness = 3, attacking = true, raidMark = 6}
+""")
+    finish_loading(lua)
+    lua.execute(r"""
+local pet = panel("pet")
+local happiness, combatIcon, attack = indicator("pet", 5, -34), indicator("pet", 35, -34), indicator("pet", 65, -34)
+assert(happiness and combatIcon and attack, "pet state artwork must sit evenly in the selected row")
+for _, icon in ipairs({happiness, combatIcon, attack}) do assert(icon.width == 18 and icon.height == 18) end
+local function checkAtlasIcon(icon, u, v)
+    local glyph = icon.regions[2]
+    assert(glyph.texture == "Interface\\AddOns\\OwlStyle\\Media\\Icons\\UnitFrames.tga"
+        and glyph.texCoord[1] == u and glyph.texCoord[3] == v)
+end
+checkAtlasIcon(combatIcon, 0, .5)
+checkAtlasIcon(attack, .75, .25)
+assert(happiness:IsVisible() and happiness.texture == "Interface\\PetPaperDollFrame\\UI-PetHappiness"
+    and happiness.texCoord[1] == 0 and happiness.texCoord[2] == .1875)
+assert(attack:IsVisible() and not combatIcon.shown, "reload must show attacking without assuming pet combat")
+combat = true
+units.pet.happiness, units.pet.attacking, units.pet.combat = 1, false, true
+dispatch("PET_ATTACK_STOP")
+dispatch("UNIT_HAPPINESS", "pet")
+assert(not attack.shown and combatIcon:IsVisible(), "stop attacking must keep the independent combat icon")
+assert(happiness.texCoord[1] == .375 and happiness.texCoord[2] == .5625 and happiness.texCoord[4] == .359375)
+units.pet.happiness, units.pet.attacking = 2, true
+dispatch("UNIT_HAPPINESS", "pet")
+dispatch("PET_ATTACK_START")
+assert(attack:IsVisible() and combatIcon:IsVisible() and happiness.texCoord[1] == .1875)
+units.pet.combat = false
+dispatch("UNIT_FLAGS", "pet")
+assert(not combatIcon.shown and attack:IsVisible(), "the pet's unit flags must refresh its independent combat state")
+units.pet.combat = true
+dispatch("UNIT_FLAGS", "pet")
+assert(combatIcon:IsVisible() and attack:IsVisible())
+units.pet.combat = false
+advance_time(.3)
+assert(not combatIcon.shown and attack:IsVisible(), "a pet may leave combat while the player remains in combat")
+units.pet.dead = true
+dispatch("UNIT_HEALTH", "pet")
+assert(not happiness.shown and not combatIcon.shown and not attack.shown)
+units.pet = {guid = "elemental", hp = 500, max = 500, reaction = 5, happiness = 3}
+dispatch("UNIT_PET", "player")
+assert(not happiness.shown and not combatIcon.shown and not attack.shown, "a replacement pet cannot inherit the old state")
+units.pet = nil
+advance_time(.3)
+assert(not pet:IsVisible() and not happiness.shown and not attack.shown)
+units.pet = {guid = "owl", hunter = true, hp = 250, max = 500, reaction = 5, happiness = 3, combat = true}
+advance_time(.3)
+assert(happiness:IsVisible() and combatIcon:IsVisible() and not attack.shown,
+    "first secure show must initialize pet statuses before pet events")
+local frames = created_frame_count()
+local playerReady, targetReady = indicator("player", 124, 21), indicator("target", 68, 16)
+local pvp = indicator("player", -10, 5).regions[1]
+local playerMark, targetMark = panel("player").raidMark, panel("target").raidMark
+local compactMark = panel("targettarget").raidMark
+run_slash("config on")
+assert(not targetReady:IsVisible() and pet.mouse, "preview must be deferred during combat")
+combat = false
+dispatch("PLAYER_REGEN_ENABLED")
+for _, icon in ipairs({happiness, combatIcon, attack, playerReady, pvp,
+    playerMark, targetMark, compactMark, pet.raidMark}) do
+    assert(icon:IsVisible(), "preview must show every selected indicator")
+end
+assert(not targetReady.shown, "the NPC sample target has no ready status")
+group.party, group.readyUntil, units.player.readyStatus = 1, GetTime() + 15, "notready"
+dispatch("READY_CHECK", "party1", 15)
+assert(playerReady.texture == "Interface\\RaidFrame\\ReadyCheck-Ready", "live events must not redraw demo values")
+group.readyUntil, units.player.readyStatus = 0, nil
+dispatch("READY_CHECK_FINISHED")
+units.player.ffa = true
+dispatch("UNIT_FACTION", "player")
+units.pet.hunter, units.pet.combat = false, false
+dispatch("PET_UI_UPDATE")
+run_slash("config off")
+assert(pet.mouse and not happiness.shown and not combatIcon.shown and not attack.shown)
+assert(pvp.texture == "Interface\\TargetingFrame\\UI-PVP-FFA" and pvp:IsVisible())
+assert(playerReady.texture == "Interface\\RaidFrame\\ReadyCheck-NotReady" and playerReady:IsVisible())
+assert(not targetReady.shown and not playerMark.shown and not targetMark.shown and not compactMark.shown and not pet.raidMark.shown)
+assert(created_frame_count() == frames, "states and preview must reuse initialized frame artwork")
+""")
+
+
+check_main_raid_marks()
+check_player_pvp()
+check_ready_check()
+check_ready_check_deselected_before_finish()
+check_ready_check_after_roster_load()
+check_pet_status_and_indicator_preview()
+print("PASS: Lua 5.1; OwlUnitFrames HP, resources, names, threat gauge, ready checks, PvP, raid marks, pet statuses, secure visibility and preview.")

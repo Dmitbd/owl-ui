@@ -9,6 +9,8 @@ local panelOffset = 300
 local threatFontSize = 18
 local gaugeSize = 28
 local gaugeTextOffset = gaugeSize + 4
+-- The semicircle occupies the upper half of its transparent square cell.
+local gaugeIconY = -5.25
 local targetResourceHeight = 10
 local settings
 local enteredWorld
@@ -18,6 +20,9 @@ local layoutHeight
 local nameMetricsDirty = true
 local threatElapsed = 0
 local targetOfTargetElapsed = 0
+local petStatusElapsed = 0
+local readyCheckActive, readyCheckExpires, readyCheckRecovery
+local playerReady, targetReady, readyTargetGUID
 
 local function makeLabel(owner, fontSize)
     local label = owner:CreateFontString(nil, "OVERLAY")
@@ -29,38 +34,78 @@ end
 local iconSlots = {
     leader = {"TOPLEFT", 6, 39}, assistant = {"TOPLEFT", 6, 39}, loot = {"TOPLEFT", 26, 39},
     maintank = {"TOPLEFT", 46, 39}, mainassist = {"TOPLEFT", 66, 39},
-    tank = {"BOTTOMLEFT", 1, 9}, healer = {"BOTTOMLEFT", 1, 9}, damage = {"BOTTOMLEFT", 1, 9},
+    tank = {"TOPLEFT", -7, -21}, healer = {"TOPLEFT", -7, -21}, damage = {"TOPLEFT", -7, -21},
     combat = {"BOTTOM", -9, 9}, rest = {"BOTTOM", -9, 9},
     afk = {"BOTTOM", -9, 9}, dnd = {"BOTTOM", -9, 9},
 }
 local statusIconOrder = {"combat", "rest", "afk", "dnd"}
 
+local function makeAtlasIcon(owner, button, key, relativePoint, x, y)
+    local icon = CreateFrame("Frame", nil, owner)
+    icon:SetWidth(18)
+    icon:SetHeight(18)
+    icon:SetPoint("TOPLEFT", button, relativePoint, x, y)
+    local texCoords = style.iconTexCoords[key]
+
+    local shadow = icon:CreateTexture(nil, "BACKGROUND")
+    shadow:SetTexture(style.media.unitFrameIcons)
+    shadow:SetTexCoord(unpack(texCoords))
+    shadow:SetVertexColor(unpack(style.colors.track))
+    shadow:SetPoint("TOPLEFT", icon, "TOPLEFT", 0, -1)
+    shadow:SetWidth(18)
+    shadow:SetHeight(18)
+
+    local foreground = icon:CreateTexture(nil, "ARTWORK")
+    foreground:SetTexture(style.media.unitFrameIcons)
+    foreground:SetTexCoord(unpack(texCoords))
+    foreground:SetVertexColor(unpack(style.colors.selection))
+    foreground:SetAllPoints(icon)
+    icon:Hide()
+    return icon
+end
+
 local function makePlayerIcons(button)
     local icons = {}
     for key, slot in pairs(iconSlots) do
-        local icon = CreateFrame("Frame", nil, button.health)
-        icon:SetWidth(18)
-        icon:SetHeight(18)
-        icon:SetPoint("TOPLEFT", button, unpack(slot))
-        local texCoords = style.iconTexCoords[key]
-
-        local shadow = icon:CreateTexture(nil, "BACKGROUND")
-        shadow:SetTexture(style.media.unitFrameIcons)
-        shadow:SetTexCoord(unpack(texCoords))
-        shadow:SetVertexColor(unpack(style.colors.track))
-        shadow:SetPoint("TOPLEFT", icon, "TOPLEFT", 0, -1)
-        shadow:SetWidth(18)
-        shadow:SetHeight(18)
-
-        local foreground = icon:CreateTexture(nil, "ARTWORK")
-        foreground:SetTexture(style.media.unitFrameIcons)
-        foreground:SetTexCoord(unpack(texCoords))
-        foreground:SetVertexColor(unpack(style.colors.selection))
-        foreground:SetAllPoints(icon)
-        icon:Hide()
-        icons[key] = icon
+        icons[key] = makeAtlasIcon(button.health, button, key, unpack(slot))
     end
     return icons
+end
+
+local function makeIndicatorLayer(button, topFrame)
+    local layer = CreateFrame("Frame", nil, button)
+    layer:SetAllPoints(button)
+    layer:SetFrameLevel(topFrame:GetFrameLevel() + 1)
+    return layer
+end
+
+local function makeIndicator(owner, button, size, x, y)
+    local texture = owner:CreateTexture(nil, "OVERLAY")
+    texture:SetWidth(size)
+    texture:SetHeight(size)
+    texture:SetPoint("TOPLEFT", button, "TOPLEFT", x, y)
+    texture:Hide()
+    return texture
+end
+
+local function makeRaidMark(owner, button, size, x, y)
+    local mark = makeIndicator(owner, button, size, x, y)
+    mark:SetTexture(style.media.raidTargetIcons)
+    return mark
+end
+
+local function makePlayerIndicators(button)
+    local layer = makeIndicatorLayer(button, button.resource.fill)
+    button.raidMark = makeRaidMark(layer, button, 24, 67, -11)
+    button.readyCheck = makeIndicator(layer, button, 32, 124, 21)
+
+    local slot = CreateFrame("Frame", nil, layer)
+    slot:SetWidth(22)
+    slot:SetHeight(22)
+    slot:SetPoint("TOPLEFT", button, "TOPLEFT", -10, 5)
+    button.pvp = slot:CreateTexture(nil, "OVERLAY")
+    button.pvp:SetPoint("CENTER", slot, "CENTER", 0, 0)
+    button.pvp:Hide()
 end
 
 local function makeBarArtwork(owner, layer, coordinates)
@@ -125,12 +170,12 @@ local function makeTargetResourceBar(button)
     return bar
 end
 
-local function makeGaugeTexture(gauge, layer, y)
+local function makeGaugeTexture(gauge, layer, y, x)
     local texture = gauge:CreateTexture(nil, layer)
     texture:SetTexture(style.media.unitFrameIcons)
     texture:SetWidth(gaugeSize)
     texture:SetHeight(gaugeSize)
-    texture:SetPoint("LEFT", gauge, "LEFT", 0, y)
+    texture:SetPoint("LEFT", gauge, "LEFT", x or 0, gaugeIconY + y)
     return texture
 end
 
@@ -142,13 +187,28 @@ local function makeThreatGauge(button)
     local gauge = CreateFrame("Frame", nil, button)
     gauge:SetHeight(gaugeSize)
     gauge:SetPoint("TOP", button, "BOTTOM", 0, -16)
-    gauge.faceShadow = makeGaugeTexture(gauge, "BACKGROUND", -1)
-    gauge.needleShadow = makeGaugeTexture(gauge, "BACKGROUND", -1)
+    local faceCoords = style.iconTexCoords.threatGauge
+    gauge.glows = {}
+    -- Reuse the atlas and font; offset translucent samples form a small soft halo.
+    for _, offset in ipairs({{-1.5, 0}, {1.5, 0}, {0, -1.5}, {0, 1.5},
+        {-1.1, -1.1}, {-1.1, 1.1}, {1.1, -1.1}, {1.1, 1.1}}) do
+        local glow = {}
+        glow.face = makeGaugeTexture(gauge, "BACKGROUND", offset[2], offset[1])
+        glow.face:SetTexCoord(unpack(faceCoords))
+        glow.needle = makeGaugeTexture(gauge, "BACKGROUND", offset[2], offset[1])
+        glow.face:SetBlendMode("ADD")
+        glow.needle:SetBlendMode("ADD")
+        glow.text = gauge:CreateFontString(nil, "BACKGROUND")
+        glow.text:SetFont(style.media.healthFont, threatFontSize)
+        glow.text:SetPoint("LEFT", gauge, "LEFT", gaugeTextOffset + offset[1], offset[2])
+        gauge.glows[#gauge.glows + 1] = glow
+    end
+    gauge.faceShadow = makeGaugeTexture(gauge, "BORDER", -1)
+    gauge.needleShadow = makeGaugeTexture(gauge, "BORDER", -1)
     gauge.faceShadow:SetVertexColor(unpack(style.colors.track))
     gauge.needleShadow:SetVertexColor(unpack(style.colors.track))
-    gauge.face = makeGaugeTexture(gauge, "BORDER", 0)
+    gauge.face = makeGaugeTexture(gauge, "ARTWORK", 0)
     gauge.needle = makeGaugeTexture(gauge, "ARTWORK", 0)
-    local faceCoords = style.iconTexCoords.threatGauge
     gauge.face:SetTexCoord(unpack(faceCoords))
     gauge.faceShadow:SetTexCoord(unpack(faceCoords))
     gauge.text = makeLabel(gauge, threatFontSize)
@@ -166,7 +226,7 @@ local function makeIdentity(button, isTarget, labelOwner)
     local inset = isTarget and -6 or 6
     button.name = makeLabel(labelOwner)
     button.level = makeLabel(labelOwner, 16)
-    button.level:SetPoint(side, button, "BOTTOM" .. side, isTarget and inset or 22, 0)
+    button.level:SetPoint(side, button, "BOTTOM" .. side, isTarget and -12 or 12, 0)
 
     if isTarget then
         button.ellipsis = makeLabel(labelOwner)
@@ -232,6 +292,9 @@ local function makePanel(unit, nativeButton)
         labelOwner = CreateFrame("Frame", nil, button)
         labelOwner:SetAllPoints(button)
         labelOwner:SetFrameLevel(button.resource:GetFrameLevel() + 1)
+        local layer = makeIndicatorLayer(button, labelOwner)
+        button.raidMark = makeRaidMark(layer, button, 24, 189, -11)
+        button.readyCheck = makeIndicator(layer, button, 32, 68, 16)
     end
     button.center = makeLabel(labelOwner)
     button.center:SetPoint("CENTER", button, "CENTER", 0, 0)
@@ -264,19 +327,6 @@ local function makeCompactPanel(unit, parent, nativeButton, mirrored)
     button.nameMeasure:Hide()
     button.nameLimit = button:GetWidth() - 8
 
-    local markOwner = button.health
-    if mirrored then
-        button.raidMarkLayer = CreateFrame("Frame", nil, button)
-        button.raidMarkLayer:SetAllPoints(button)
-        markOwner = button.raidMarkLayer
-    end
-    local mark = markOwner:CreateTexture(nil, "OVERLAY")
-    mark:SetTexture("Interface\\TargetingFrame\\UI-RaidTargetingIcons")
-    mark:SetWidth(18)
-    mark:SetHeight(18)
-    mark:SetPoint("CENTER", button, "BOTTOM", 0, 0)
-    mark:Hide()
-    button.raidMark = mark
     return button
 end
 
@@ -294,8 +344,16 @@ local function makePetPanel()
     bar.amount:SetPoint("BOTTOMLEFT", bar, "BOTTOMLEFT", 4, 0)
     bar:Hide()
     button.resource = bar
-    -- Draw the marker above both status bars, including the resource's child fill.
-    button.raidMarkLayer:SetFrameLevel(bar.fill:GetFrameLevel() + 1)
+    local layer = makeIndicatorLayer(button, bar.fill)
+    button.raidMark = makeRaidMark(layer, button, 22, 56, 10)
+    local _, _, _, markX = button.raidMark:GetPoint()
+    -- Reserve the marker and a four-unit gap when it overlaps the name row.
+    button.fullNameLimit = button.nameLimit
+    button.markedNameLimit = button.nameLimit - markX - button.raidMark:GetWidth()
+    button.happiness = makeIndicator(layer, button, 18, 5, -34)
+    button.happiness:SetTexture(style.media.petHappiness)
+    button.combatIcon = makeAtlasIcon(layer, button, "combat", "TOPLEFT", 35, -34)
+    button.attackIcon = makeAtlasIcon(layer, button, "mainassist", "TOPLEFT", 65, -34)
     return button
 end
 
@@ -596,6 +654,136 @@ local function renderRaidMark(button, raidIndex)
     end
 end
 
+local function updateRaidMark(button)
+    local unit = button.unit
+    renderRaidMark(button, UnitExists(unit) and GetRaidTargetIndex(unit) or nil)
+end
+
+local function renderIndicatorTexture(icon, texture)
+    if icon.texturePath == texture then return end
+    icon.texturePath = texture
+    icon:SetTexture(texture)
+    if texture then icon:Show() else icon:Hide() end
+end
+
+local function renderPvp(key)
+    local icon = player.pvp
+    local artwork = style.pvpIcons[key]
+    local texture = artwork and artwork.texture
+    if icon.texturePath == texture then return end
+    renderIndicatorTexture(icon, texture)
+    if artwork then
+        local left, right, top, bottom = unpack(artwork.bounds)
+        local width, height = right - left, bottom - top
+        local scale = icon:GetParent():GetWidth() / math.max(width, height)
+        icon:SetWidth(width * scale)
+        icon:SetHeight(height * scale)
+        icon:SetTexCoord(left, right, top, bottom)
+    end
+end
+
+local function updatePvp()
+    local key
+    if UnitExists("player") then
+        if UnitIsPVPFreeForAll("player") then
+            key = "FFA"
+        elseif UnitIsPVP("player") then
+            key = UnitFactionGroup("player")
+        end
+    end
+    renderPvp(key)
+end
+
+local function renderReadyCheck(button, status)
+    renderIndicatorTexture(button.readyCheck, style.readyCheckTextures[status])
+end
+
+local function clearReadyCheck()
+    readyCheckActive, readyCheckExpires = nil, nil
+    playerReady, targetReady, readyTargetGUID = nil, nil, nil
+    if player and not preview then
+        renderReadyCheck(player)
+        renderReadyCheck(target)
+    end
+end
+
+local function updateReadyCheck(allowRecovery)
+    local recovering = allowRecovery and readyCheckRecovery
+    if not (readyCheckActive or readyCheckExpires or recovering) then
+        clearReadyCheck()
+        return
+    end
+    if not UnitExists("player")
+        or (GetNumPartyMembers() == 0 and GetNumRaidMembers() == 0) then
+        -- Wait for the first roster at login, but abandon recovery on a later departure.
+        if readyCheckRecovery == "group" then readyCheckRecovery = nil end
+        clearReadyCheck()
+        return
+    end
+
+    if readyCheckActive then
+        readyCheckRecovery = nil
+    elseif recovering then
+        if (GetReadyCheckTimeLeft() or 0) > 0 then
+            readyCheckActive, readyCheckRecovery = true, nil
+        else
+            readyCheckRecovery = "group"
+        end
+    end
+    if not (readyCheckActive or readyCheckExpires) then
+        clearReadyCheck()
+        return
+    end
+
+    local guid, isSelf
+    if UnitExists("target") and UnitIsPlayer("target") and UnitIsConnected("target") then
+        isSelf = UnitIsUnit("target", "player")
+        if isSelf or UnitInParty("target") or UnitInRaid("target") then
+            guid = UnitGUID("target")
+        end
+    end
+
+    if readyCheckActive then
+        playerReady = GetReadyCheckStatus("player")
+        if guid and not isSelf then
+            readyTargetGUID = guid
+            targetReady = GetReadyCheckStatus("target")
+        elseif readyTargetGUID then
+            -- Keep observing the last member even while the target is absent or unrelated.
+            local prefix, count = "party", GetNumPartyMembers()
+            if GetNumRaidMembers() > 0 then prefix, count = "raid", GetNumRaidMembers() end
+            for index = 1, count do
+                local unit = prefix .. index
+                if UnitGUID(unit) == readyTargetGUID then
+                    targetReady = GetReadyCheckStatus(unit) or targetReady
+                    break
+                end
+            end
+        end
+    end
+    if not preview then
+        renderReadyCheck(player, playerReady)
+        local status
+        if isSelf then
+            status = playerReady
+        elseif guid and guid == readyTargetGUID then
+            status = targetReady
+        end
+        renderReadyCheck(target, status)
+    end
+end
+
+local function finishReadyCheck()
+    readyCheckRecovery = nil
+    if readyCheckActive then
+        readyCheckActive, readyCheckExpires = nil, GetTime() + 10
+        -- Wrath may clear the API statuses by the time the finish event fires.
+        if playerReady == "waiting" then playerReady = "notready" end
+        if targetReady == "waiting" then targetReady = "notready" end
+    end
+    updateReadyCheck()
+end
+
 local function renderTargetOfTarget(name, isPlayer, current, maximum, color, raidIndex)
     renderTargetName(targetOfTarget, name, isPlayer)
     renderHealthFill(targetOfTarget.health, current, maximum, color)
@@ -616,10 +804,38 @@ local function updateTargetOfTarget()
 end
 
 local function renderPet(name, current, maximum, color, raidIndex)
-    renderTargetName(pet, name, false)
+    local nameLimit = raidIndex and raidIndex ~= 0 and pet.markedNameLimit or pet.fullNameLimit
+    local limitChanged = pet.nameLimit ~= nameLimit
+    pet.nameLimit = nameLimit
+    renderTargetName(pet, name, false, limitChanged)
     renderHealthFill(pet.health, current, maximum, color)
     pet.amount:SetText(color and style.FormatNumber(current) or "")
     renderRaidMark(pet, raidIndex)
+end
+
+local function renderPetStatuses(happiness, inCombat, attacking)
+    local icon = pet.happiness
+    local coords = style.petHappinessTexCoords[happiness]
+    if coords then
+        if icon.status ~= happiness then icon:SetTexCoord(unpack(coords)) end
+        icon.status = happiness
+        icon:Show()
+    else
+        icon.status = nil
+        icon:Hide()
+    end
+    if inCombat then pet.combatIcon:Show() else pet.combatIcon:Hide() end
+    if attacking then pet.attackIcon:Show() else pet.attackIcon:Hide() end
+end
+
+local function updatePetStatuses()
+    if not UnitExists("pet") or unitStatus("pet") then
+        renderPetStatuses()
+        return
+    end
+    local _, isHunterPet = HasPetUI()
+    local happiness = isHunterPet and GetPetHappiness()
+    renderPetStatuses(happiness, UnitAffectingCombat("pet"), IsPetAttackActive())
 end
 
 local function updatePet()
@@ -634,6 +850,7 @@ local function updatePet()
         renderPet(UnitName(unit), current, maximum, color, GetRaidTargetIndex(unit))
     end
     updateResource(pet)
+    updatePetStatuses()
 end
 
 local needleU0, needleU1, needleV0, needleV1 = unpack(style.iconTexCoords.threatNeedle)
@@ -645,6 +862,7 @@ local needleHalf = (needleU1 - needleU0) / (2 * math.sqrt(2))
 local function setNeedleTexCoords(gauge, ...)
     gauge.needle:SetTexCoord(...)
     gauge.needleShadow:SetTexCoord(...)
+    for _, glow in ipairs(gauge.glows) do glow.needle:SetTexCoord(...) end
 end
 
 local function rotateThreatNeedle(gauge, fraction)
@@ -664,6 +882,7 @@ local function renderThreat(status, scaledPercent)
     if not color or not isAmount(scaledPercent) then
         gauge.fraction = nil
         gauge.text:SetText("")
+        for _, glow in ipairs(gauge.glows) do glow.text:SetText("") end
         gauge:Hide()
         return
     end
@@ -678,7 +897,15 @@ local function renderThreat(status, scaledPercent)
         gauge.face:SetVertexColor(unpack(color))
         gauge.needle:SetVertexColor(unpack(color))
     end
-    gauge.text:SetText(math.floor(percent + 0.5) .. "%")
+    local text = math.floor(percent + 0.5) .. "%"
+    local alpha = fraction * 0.16
+    for _, glow in ipairs(gauge.glows) do
+        glow.face:SetVertexColor(color[1], color[2], color[3], alpha)
+        glow.needle:SetVertexColor(color[1], color[2], color[3], alpha)
+        glow.text:SetTextColor(color[1], color[2], color[3], alpha)
+        glow.text:SetText(text)
+    end
+    gauge.text:SetText(text)
     gauge:Show()
 end
 
@@ -747,12 +974,21 @@ local function updateLiveUnit(button, healthEvent)
     updateResource(button)
     if button == target then
         updateThreat()
-    elseif not healthEvent then
-        updatePlayerIcons()
+    end
+    if not healthEvent or not UnitExists(button.unit) then
+        updateRaidMark(button)
+        if button == player then
+            updatePlayerIcons()
+            updatePvp()
+        end
     end
 end
 
-local function refreshPanels()
+local function refreshPanels(restoreCheck)
+    if restoreCheck and not readyCheckActive and not readyCheckExpires then
+        readyCheckRecovery = "world"
+    end
+    updateReadyCheck(restoreCheck)
     if preview then
         renderHealth(player, 24350, 30000, style.colors.class.DRUID)
         renderHealth(target, 186400, 186400 / 0.73, style.colors.reaction.hostile)
@@ -766,6 +1002,12 @@ local function refreshPanels()
         renderTargetOfTarget("Дозорная", true, 7200, 12000, style.colors.class.MAGE, 8)
         renderPet("Ворон", 8400, 12000, style.colors.reaction.friendly, 4)
         renderResource(pet, 72, 100, "FOCUS")
+        renderPetStatuses(3, true, true)
+        renderRaidMark(player, 1)
+        renderRaidMark(target, 7)
+        renderPvp("Alliance")
+        renderReadyCheck(player, "ready")
+        renderReadyCheck(target)
         renderPlayerIcons({leader = true, loot = true, damage = true, combat = true})
     else
         updateLiveUnit(player)
@@ -775,7 +1017,7 @@ local function refreshPanels()
     end
 end
 
-local function applySettings()
+local function applySettings(enteringWorld)
     if not enteredWorld or InCombatLockdown() then
         return
     end
@@ -783,18 +1025,34 @@ local function applySettings()
     if firstSetup then
         player = makePanel("player", PlayerFrame)
         target = makePanel("target", TargetFrame)
+        local function updateTargetIndicators()
+            if enteredWorld and not preview then
+                updateRaidMark(target)
+                updateReadyCheck()
+            end
+        end
+        target:SetScript("OnShow", updateTargetIndicators)
+        target:HookScript("OnHide", function(self)
+            if not UnitExists(self.unit) then updateTargetIndicators() end
+        end)
         targetOfTarget = makeCompactPanel("targettarget", target)
+        local layer = makeIndicatorLayer(targetOfTarget, targetOfTarget.health)
+        targetOfTarget.raidMark = makeRaidMark(layer, targetOfTarget, 22, 59, -7)
         targetOfTarget:SetScript("OnShow", function()
-            if not preview then updateTargetOfTarget() end
+            if enteredWorld and not preview then updateTargetOfTarget() end
+        end)
+        targetOfTarget:HookScript("OnHide", function(self)
+            if enteredWorld and not preview and not UnitExists(self.unit) then updateTargetOfTarget() end
         end)
         pet = makePetPanel()
         pet:SetScript("OnShow", function()
-            if not preview then updatePet() end
+            if enteredWorld and not preview then updatePet() end
         end)
         pet:HookScript("OnHide", function(self)
-            if not preview and not UnitExists(self.unit) then updatePet() end
+            if enteredWorld and not preview and not UnitExists(self.unit) then updatePet() end
         end)
         player.resource = makePlayerResourceBar()
+        makePlayerIndicators(player)
         UIParent:HookScript("OnSizeChanged", onLayoutChanged)
     end
     layoutPanels()
@@ -826,7 +1084,7 @@ local function applySettings()
             RegisterUnitWatch(pet)
         end
     end
-    refreshPanels()
+    refreshPanels(firstSetup or enteringWorld)
     if firstSetup then
         configureNativePanels()
     end
@@ -862,18 +1120,30 @@ for event in pairs(powerEvents) do
     driver:RegisterEvent(event)
 end
 for _, event in ipairs({
-    "ADDON_LOADED", "PLAYER_ENTERING_WORLD", "PLAYER_REGEN_ENABLED", "PLAYER_TARGET_CHANGED",
-    "UNIT_TARGET", "RAID_TARGET_UPDATE", "UNIT_PET", "PET_UI_UPDATE",
-    "UNIT_HEALTH", "UNIT_MAXHEALTH", "UNIT_FACTION", "PLAYER_FLAGS_CHANGED",
+    "ADDON_LOADED", "PLAYER_ENTERING_WORLD", "PLAYER_LEAVING_WORLD", "PLAYER_REGEN_ENABLED", "PLAYER_TARGET_CHANGED",
+    "UNIT_TARGET", "RAID_TARGET_UPDATE", "UNIT_PET", "PET_UI_UPDATE", "PET_ATTACK_START", "PET_ATTACK_STOP", "UNIT_COMBAT",
+    "UNIT_HEALTH", "UNIT_MAXHEALTH", "UNIT_FACTION", "UNIT_FLAGS", "PLAYER_FLAGS_CHANGED",
     "PLAYER_DEAD", "PLAYER_ALIVE", "PLAYER_UNGHOST", "PARTY_MEMBERS_CHANGED",
     "RAID_ROSTER_UPDATE", "CVAR_UPDATE", "DISPLAY_SIZE_CHANGED", "UNIT_NAME_UPDATE", "UNIT_LEVEL", "PLAYER_LEVEL_UP",
     "UNIT_THREAT_SITUATION_UPDATE", "UNIT_THREAT_LIST_UPDATE", "PLAYER_REGEN_DISABLED",
     "PLAYER_UPDATE_RESTING", "PARTY_LEADER_CHANGED", "PARTY_LOOT_METHOD_CHANGED", "PLAYER_ROLES_ASSIGNED",
+    "READY_CHECK", "READY_CHECK_CONFIRM", "READY_CHECK_FINISHED",
 }) do
     driver:RegisterEvent(event)
 end
 driver:SetScript("OnUpdate", function(self, elapsed)
-    if not target or preview or not target:IsVisible() then
+    if readyCheckExpires and GetTime() >= readyCheckExpires then clearReadyCheck() end
+    -- Unit combat can end without a matching UNIT_COMBAT event for the pet.
+    if enteredWorld and pet and not preview and pet:IsVisible() then
+        petStatusElapsed = petStatusElapsed + elapsed
+        if petStatusElapsed >= 0.2 then
+            petStatusElapsed = 0
+            updatePetStatuses()
+        end
+    else
+        petStatusElapsed = 0
+    end
+    if not enteredWorld or not target or preview or not target:IsVisible() then
         threatElapsed = 0
         targetOfTargetElapsed = 0
         return
@@ -904,11 +1174,23 @@ driver:SetScript("OnEvent", function(self, event, unit)
         return
     elseif event == "PLAYER_ENTERING_WORLD" then
         enteredWorld = true
-        applySettings()
+        applySettings(true)
         if not player then
             showStatus()
         elseif InCombatLockdown() then
-            refreshPanels()
+            refreshPanels(true)
+        end
+    elseif event == "PLAYER_LEAVING_WORLD" then
+        enteredWorld = false
+        readyCheckRecovery = nil
+        clearReadyCheck()
+        if player and not preview then
+            renderPvp()
+            renderRaidMark(player)
+            renderRaidMark(target)
+            renderRaidMark(targetOfTarget)
+            renderRaidMark(pet)
+            renderPetStatuses()
         end
     elseif event == "PLAYER_REGEN_ENABLED" then
         local pending = not player or preview ~= settings.configMode
@@ -918,7 +1200,25 @@ driver:SetScript("OnEvent", function(self, event, unit)
         end
     elseif player and (event == "CVAR_UPDATE" or event == "DISPLAY_SIZE_CHANGED") then
         onLayoutChanged()
-    elseif player and not preview then
+    elseif player and enteredWorld then
+        if event == "READY_CHECK" then
+            clearReadyCheck()
+            readyCheckActive, readyCheckExpires, readyCheckRecovery = true, nil, "world"
+            updateReadyCheck()
+            return
+        elseif event == "READY_CHECK_CONFIRM" then
+            updateReadyCheck(true)
+            return
+        elseif event == "READY_CHECK_FINISHED" then
+            finishReadyCheck()
+            return
+        elseif event == "PARTY_MEMBERS_CHANGED" or event == "RAID_ROSTER_UPDATE" then
+            updateReadyCheck(true)
+        elseif event == "PLAYER_TARGET_CHANGED" then
+            updateReadyCheck()
+        end
+        if preview then return end
+
         if event == "PLAYER_TARGET_CHANGED" then
             threatElapsed = 0
             targetOfTargetElapsed = 0
@@ -929,14 +1229,23 @@ driver:SetScript("OnEvent", function(self, event, unit)
                 updateTargetOfTarget()
             end
         elseif event == "RAID_TARGET_UPDATE" then
+            updateRaidMark(player)
+            updateRaidMark(target)
             updateTargetOfTarget()
-            renderRaidMark(pet, GetRaidTargetIndex("pet"))
+            updatePet()
         elseif event == "UNIT_PET" or event == "PET_UI_UPDATE" then
             if event == "PET_UI_UPDATE" or unit == "player" then updatePet() end
+        elseif event == "PET_ATTACK_START" or event == "PET_ATTACK_STOP" then
+            updatePetStatuses()
+        elseif event == "UNIT_COMBAT" or event == "UNIT_FLAGS" then
+            if unit and (unit == "pet" or UnitIsUnit(unit, "pet")) then updatePetStatuses() end
         elseif powerEvents[event] then
             if unit == "player" then updateResource(player) end
             if unit == "target" then updateResource(target) end
-            if unit and (unit == "pet" or UnitIsUnit(unit, "pet")) then updateResource(pet) end
+            if unit and (unit == "pet" or UnitIsUnit(unit, "pet")) then
+                updateResource(pet)
+                if event == "UNIT_HAPPINESS" then updatePetStatuses() end
+            end
         elseif event == "UNIT_THREAT_SITUATION_UPDATE" or event == "UNIT_THREAT_LIST_UPDATE" then
             if not unit or unit == "player" or unit == "target" or UnitIsUnit(unit, "target") then
                 updateThreat()
@@ -947,6 +1256,10 @@ driver:SetScript("OnEvent", function(self, event, unit)
             layoutTargetResource()
         else
             local healthEvent = event == "UNIT_HEALTH" or event == "UNIT_MAXHEALTH"
+            if healthEvent and (unit == "target" or unit == "player"
+                or (unit and (UnitIsUnit(unit, "target") or UnitIsUnit(unit, "player")))) then
+                updateReadyCheck()
+            end
             if compactUnitEvents[event] and (not unit or unit == "targettarget" or UnitIsUnit(unit, "targettarget")
                 or (event == "UNIT_FACTION" and unit == "player")) then
                 updateTargetOfTarget()
