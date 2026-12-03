@@ -30,6 +30,7 @@ OwlStyle = {
         statusBar = "Interface\\TargetingFrame\\UI-StatusBar",
         border = "interface\\tooltips\\nameplate-border",
         unitFrameIcons = "Interface\\AddOns\\OwlStyle\\Media\\Icons\\UnitFrames.tga",
+        unitFrameIcons32 = "Interface\\AddOns\\OwlStyle\\Media\\Icons\\UnitFrames32.tga",
         unitFrameBar = "Interface\\AddOns\\OwlStyle\\Media\\Textures\\UnitFrameBar.tga",
         raidTargetIcons = "Interface\\TargetingFrame\\UI-RaidTargetingIcons",
         petHappiness = "Interface\\PetPaperDollFrame\\UI-PetHappiness",
@@ -101,6 +102,12 @@ OwlStyle.iconTexCoords = {
     threatGauge = {0, 0.25, 0.75, 1},
     threatNeedle = {0.25, 0.5, 0.75, 1},
     targetChevron = {0.5, 0.75, 0.75, 1},
+}
+
+-- Leader and loot use the approved 32px artwork; other glyphs keep the 64px atlas.
+OwlStyle.iconTextures = {
+    leader = OwlStyle.media.unitFrameIcons32,
+    loot = OwlStyle.media.unitFrameIcons32,
 }
 
 -- Slice boundaries in the 128-by-128 UnitFrameBar texture atlas.

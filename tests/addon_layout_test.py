@@ -60,7 +60,7 @@ if not descriptor & 0x20:
 for row in range(4):
     for col in range(4):
         cell = [line[col * 64:(col + 1) * 64] for line in rows[row * 64:(row + 1) * 64]]
-        if row == 3 and col == 3:
+        if (row, col) in {(0, 3), (1, 1), (3, 3)}:
             assert not any(any(line) for line in cell), "Unused atlas cells must stay transparent"
             continue
         assert any(any(line) for line in cell), (row, col, "empty icon cell")
@@ -70,6 +70,34 @@ for key, expected in (("threatGauge", (0, .25, .75, 1)), ("threatNeedle", (.25, 
                       ("targetChevron", (.5, .75, .75, 1))):
     coords = lua.globals().OwlStyle.iconTexCoords[key]
     assert tuple(coords[index] for index in range(1, 5)) == expected, "Artwork must select its own atlas cell"
+
+small_atlas_path = lua.globals().OwlStyle.media.unitFrameIcons32
+small_atlas = ADDONS / small_atlas_path.replace("\\", "/").removeprefix("Interface/AddOns/")
+assert small_atlas == ADDONS / "OwlStyle/Media/Icons/UnitFrames32.tga" and small_atlas.is_file()
+data = small_atlas.read_bytes()
+small_width, small_height, depth, descriptor = unpack_from("<HHBB", data, 12)
+assert data[1:3] == b"\x00\x02" and (small_width, small_height, depth) == (128, 128, 32)
+assert descriptor & 0x0F == 8, "Small icon artwork needs smooth 8-bit alpha"
+pixels = data[18 + data[0]:18 + data[0] + small_width * small_height * 4]
+assert len(pixels) == small_width * small_height * 4
+assert all(pixels[i:i + 3] == b"\xff\xff\xff" for i in range(0, len(pixels), 4)), (
+    "Small icon edges must remain white even under transparency")
+alpha = pixels[3::4]
+rows = [alpha[y * small_width:(y + 1) * small_width] for y in range(small_height)]
+if not descriptor & 0x20:
+    rows.reverse()
+for key in ("leader", "loot"):
+    assert lua.globals().OwlStyle.iconTextures[key] == small_atlas_path
+    u1, u2, v1, v2 = (lua.globals().OwlStyle.iconTexCoords[key][i] for i in range(1, 5))
+    left, right = round(u1 * small_width), round(u2 * small_width)
+    top, bottom = round(v1 * small_height), round(v2 * small_height)
+    assert right - left == bottom - top == 32
+    cell = b"".join(row[left:right] for row in rows[top:bottom])
+    assert 255 in cell and any(0 < value < 255 for value in cell), "Both glyphs need solid and antialiased pixels"
+for row in range(4):
+    for col in range(4):
+        if (row, col) not in {(0, 3), (1, 1)}:
+            assert not any(any(line[col * 32:(col + 1) * 32]) for line in rows[row * 32:(row + 1) * 32])
 
 bar_atlas_path = lua.globals().OwlStyle.media.unitFrameBar
 assert isinstance(bar_atlas_path, str), "OwlStyle must provide the bundled threat bar atlas"

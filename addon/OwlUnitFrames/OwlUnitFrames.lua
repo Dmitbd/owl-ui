@@ -45,10 +45,11 @@ local function makeAtlasIcon(owner, button, key, relativePoint, x, y)
     icon:SetWidth(18)
     icon:SetHeight(18)
     icon:SetPoint("TOPLEFT", button, relativePoint, x, y)
+    local texture = style.iconTextures[key] or style.media.unitFrameIcons
     local texCoords = style.iconTexCoords[key]
 
     local shadow = icon:CreateTexture(nil, "BACKGROUND")
-    shadow:SetTexture(style.media.unitFrameIcons)
+    shadow:SetTexture(texture)
     shadow:SetTexCoord(unpack(texCoords))
     shadow:SetVertexColor(unpack(style.colors.track))
     shadow:SetPoint("TOPLEFT", icon, "TOPLEFT", 0, -1)
@@ -56,7 +57,7 @@ local function makeAtlasIcon(owner, button, key, relativePoint, x, y)
     shadow:SetHeight(18)
 
     local foreground = icon:CreateTexture(nil, "ARTWORK")
-    foreground:SetTexture(style.media.unitFrameIcons)
+    foreground:SetTexture(texture)
     foreground:SetTexCoord(unpack(texCoords))
     foreground:SetVertexColor(unpack(style.colors.selection))
     foreground:SetAllPoints(icon)
@@ -1168,6 +1169,7 @@ driver:SetScript("OnEvent", function(self, event, unit)
             end
             settings = OwlUnitFramesDB
             settings.configMode = settings.configMode == true
+            settings.iconTextureSample = nil -- Remove the retired texture experiment preference.
             self:UnregisterEvent("ADDON_LOADED")
         end
     elseif not settings then

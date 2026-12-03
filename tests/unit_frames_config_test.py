@@ -1080,7 +1080,9 @@ for index, key in ipairs({"damage", "tank", "healer", "leader", "assistant", "lo
     local left = ((index - 1) % 4) / 4
     local top = math.floor((index - 1) / 4) / 4
     for _, texture in ipairs({shadow, foreground}) do
-        assert(texture.kind == "Texture" and texture.texture == atlas, key .. " must use the shared atlas")
+        local expectedAtlas = (key == "leader" or key == "loot")
+            and "Interface\\AddOns\\OwlStyle\\Media\\Icons\\UnitFrames32.tga" or atlas
+        assert(texture.kind == "Texture" and texture.texture == expectedAtlas, key .. " must use its selected shared atlas")
         local u1, u2, v1, v2 = unpack(texture.texCoord)
         assert(u1 == left and u2 == left + .25 and v1 == top and v2 == top + .25,
             key .. " selected the wrong atlas cell")
@@ -2207,6 +2209,62 @@ assert(created_frame_count() == frames, "states and preview must reuse initializ
 """)
 
 
+def check_fixed_small_icon_textures():
+    for legacy_choice in (None, "a", "b", "c", "unknown"):
+        lua = new_session()
+        lua.globals().OwlUnitFramesDB = lua.table_from({"iconTextureSample": legacy_choice})
+        finish_loading(lua)
+        lua.execute(r"""
+local player = panel("player")
+local frameCount = created_frame_count()
+local icons = {player.icons.leader, player.icons.loot}
+local anchors = {{icons[1]:GetPoint()}, {icons[2]:GetPoint()}}
+local coordinates = {{.75, 1, 0, .25}, {.25, .5, .25, .5}}
+local function check()
+    assert(OwlUnitFramesDB.iconTextureSample == nil, "retired texture preferences must be discarded")
+    for index, icon in ipairs(icons) do
+        assert(icon == player.icons[index == 1 and "leader" or "loot"] and #icon.regions == 2)
+        assert(icon.width == 18 and icon.height == 18, "32px source artwork must retain the 18 UI display size")
+        local anchor = {icon:GetPoint()}
+        for field = 1, 5 do assert(anchor[field] == anchors[index][field], "fixed textures must retain icon placement") end
+        for _, layer in ipairs(icon.regions) do
+            assert(layer.texture == "Interface\\AddOns\\OwlStyle\\Media\\Icons\\UnitFrames32.tga",
+                "both layers must always use the approved 32px artwork")
+            for field = 1, 4 do assert(layer.texCoord[field] == coordinates[index][field]) end
+        end
+    end
+    for key, icon in pairs(player.icons) do
+        if key ~= "leader" and key ~= "loot" then
+            for _, layer in ipairs(icon.regions) do
+                assert(layer.texture == "Interface\\AddOns\\OwlStyle\\Media\\Icons\\UnitFrames.tga",
+                    "unrelated icons must retain the original atlas")
+            end
+        end
+    end
+    assert(created_frame_count() == frameCount, "preview and obsolete commands must reuse the existing artwork")
+end
+check()
+for _, command in ipairs({"icons", "icons a", "icons b", "icons c"}) do
+    local message = run_slash(command)
+    assert(message:find("/owlframes config", 1, true) and not message:find("/owlframes icons", 1, true),
+        "retired commands must fall back to the remaining command help")
+    assert(not OwlUnitFramesDB.configMode, "retired commands must not change preview mode")
+    check()
+end
+run_slash("config on")
+assert(icons[1]:IsVisible() and icons[2]:IsVisible())
+check()
+combat = true
+run_slash("icons a")
+check()
+combat = false
+dispatch("PLAYER_REGEN_ENABLED")
+run_slash("config off")
+check()
+""")
+
+
+check_fixed_small_icon_textures()
 check_main_raid_marks()
 check_player_pvp()
 check_ready_check()
