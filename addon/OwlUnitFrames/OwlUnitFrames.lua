@@ -7,7 +7,9 @@ OwlUnitFrames = {
 local style = OwlUnitFrames.style
 local panelOffset = 300
 local threatFontSize = 18
+local threatHalo = style.effects.threatHalo
 local gaugeSize = 28
+local mainRaidMarkSize = 28
 local gaugeTextOffset = gaugeSize + 4
 -- The semicircle occupies the upper half of its transparent square cell.
 local gaugeIconY = -5.25
@@ -20,7 +22,7 @@ local layoutHeight
 local nameMetricsDirty = true
 local threatElapsed = 0
 local targetOfTargetElapsed = 0
-local petStatusElapsed = 0
+local unitStatusElapsed = 0
 local readyCheckActive, readyCheckExpires, readyCheckRecovery
 local playerReady, targetReady, readyTargetGUID
 
@@ -95,9 +97,16 @@ local function makeRaidMark(owner, button, size, x, y)
     return mark
 end
 
+local function makeMainRaidMark(owner, button, x)
+    local mark = makeRaidMark(owner, button, mainRaidMarkSize, 0, 0)
+    mark:ClearAllPoints()
+    mark:SetPoint("CENTER", button, "BOTTOM", x, 0)
+    return mark
+end
+
 local function makePlayerIndicators(button)
     local layer = makeIndicatorLayer(button, button.resource.fill)
-    button.raidMark = makeRaidMark(layer, button, 24, 67, -11)
+    button.raidMark = makeMainRaidMark(layer, button, -61)
     button.readyCheck = makeIndicator(layer, button, 32, 124, 21)
 
     local slot = CreateFrame("Frame", nil, layer)
@@ -109,51 +118,59 @@ local function makePlayerIndicators(button)
     button.pvp:Hide()
 end
 
-local function makeBarArtwork(owner, layer, coordinates)
-    local textures = {}
-    local u, v = coordinates.u, coordinates.v
-    for row = 1, 3 do
-        for column = 1, 3 do
-            local texture = owner:CreateTexture(nil, layer)
-            texture:SetTexture(style.media.unitFrameBar)
-            texture:SetTexCoord(u[column], u[column + 1], v[row], v[row + 1])
-            textures[#textures + 1] = texture
-        end
-    end
-    return textures
-end
+local makeBarArtwork = style.CreateBarArtwork
+local layoutBarArtwork = style.LayoutBarArtwork
+local barShape = style.barShape
 
 local function tintBarArtwork(textures, color)
-    for _, texture in ipairs(textures) do
-        texture:SetVertexColor(unpack(color))
-    end
+    style.TintBarArtwork(textures, unpack(color))
 end
 
--- Stretch the middle patches, keeping the corners sized independently of the fill.
-local function layoutBarArtwork(textures, owner, x, y, width, height, corner)
-    if textures.width == width then return end
-    textures.width = width
-    local cap = math.min(corner, width / 2)
-    local widths = {cap, width - 2 * cap, cap}
-    local heights = {corner, height - 2 * corner, corner}
-    for row = 1, 3 do
-        local columnX = x
-        for column = 1, 3 do
-            local texture = textures[(row - 1) * 3 + column]
-            local patchWidth = widths[column]
-            if patchWidth > 0 then
-                texture:ClearAllPoints()
-                texture:SetPoint("TOPLEFT", owner, "TOPLEFT", columnX, y)
-                texture:SetWidth(patchWidth)
-                texture:SetHeight(heights[row])
-                texture:Show()
-            else
-                texture:Hide()
-            end
-            columnX = columnX + patchWidth
-        end
-        y = y - heights[row]
+local function makeCombatFeedback(button)
+    local feedback = CreateFrame("Frame", nil, button)
+    feedback:SetFrameLevel(button:GetFrameLevel())
+    feedback:SetAllPoints(button)
+    feedback.glow = makeBarArtwork(feedback, "BACKGROUND", "glow")
+    local width, height = button:GetWidth(), button:GetHeight()
+    local outerRadius, innerRadius = style.GetBarRadii(height)
+    layoutBarArtwork(feedback.glow, feedback, -12, 12, width + 24, height + 24, 12 + outerRadius)
+    local innerGlow = makeBarArtwork(feedback, "BACKGROUND", "glow")
+    layoutBarArtwork(innerGlow, feedback, -8, 8, width + 16, height + 16, 8 + outerRadius)
+    for _, patch in ipairs(innerGlow) do feedback.glow[#feedback.glow + 1] = patch end
+    for _, patch in ipairs(feedback.glow) do patch:SetBlendMode("ADD") end
+    -- Cover the silhouette's center so missing HP stays dark during combat.
+    feedback.edges = makeBarArtwork(feedback, "BORDER")
+    layoutBarArtwork(feedback.edges, feedback, 0, 0, width, height, outerRadius)
+    feedback.inset = makeBarArtwork(feedback, "ARTWORK")
+    tintBarArtwork(feedback.inset, style.colors.track)
+    local inset = barShape.border
+    layoutBarArtwork(feedback.inset, feedback, inset, -inset, width - 2 * inset,
+        height - 2 * inset, innerRadius)
+    feedback:Hide()
+    button.combatFeedback = feedback
+end
+
+local function renderCombatFeedback(button, inCombat, threatStatus)
+    local feedback = button.combatFeedback
+    local state
+    if inCombat then
+        if threatStatus == 2 or threatStatus == 3 then state = "aggro"
+        elseif threatStatus == 1 then state = "warning"
+        else state = "combat" end
     end
+    if feedback.state == state then return end
+    feedback.state = state
+    if not state then feedback:Hide(); return end
+    local color = style.colors.frameCombat[state]
+    local glowAlpha = state == "aggro" and 1 or state == "warning" and 0.8 or 0.55
+    local edgeAlpha = state == "aggro" and 1 or state == "warning" and 0.85 or 0.65
+    for _, patch in ipairs(feedback.glow) do
+        patch:SetVertexColor(color[1], color[2], color[3], glowAlpha)
+    end
+    for _, edge in ipairs(feedback.edges) do
+        edge:SetVertexColor(color[1], color[2], color[3], edgeAlpha)
+    end
+    feedback:Show()
 end
 
 local function makeTargetResourceBar(button)
@@ -161,9 +178,8 @@ local function makeTargetResourceBar(button)
     bar:SetFrameLevel(button.health:GetFrameLevel() + 1)
     bar:SetHeight(targetResourceHeight)
     bar:SetPoint("TOP", button, "BOTTOM", 0, targetResourceHeight / 2)
-    local rounded = style.unitFrameBarTexCoords.rounded
-    bar.track = makeBarArtwork(bar, "BORDER", rounded)
-    bar.fill = makeBarArtwork(bar, "ARTWORK", rounded)
+    bar.track = makeBarArtwork(bar, "BORDER")
+    bar.fill = makeBarArtwork(bar, "ARTWORK")
     tintBarArtwork(bar.track, style.colors.track)
     bar.amount = makeLabel(bar, 20)
     bar.amount:SetPoint("BOTTOM", bar, "BOTTOM", 0, 0)
@@ -189,19 +205,25 @@ local function makeThreatGauge(button)
     gauge:SetHeight(gaugeSize)
     gauge:SetPoint("TOP", button, "BOTTOM", 0, -16)
     local faceCoords = style.iconTexCoords.threatGauge
+    local innerTextScale = threatFontSize * threatHalo.textInnerRadiusRatio
+    local outerTextScale = threatFontSize * threatHalo.textOuterRadiusRatio
     gauge.glows = {}
     -- Reuse the atlas and font; offset translucent samples form a small soft halo.
-    for _, offset in ipairs({{-1.5, 0}, {1.5, 0}, {0, -1.5}, {0, 1.5},
-        {-1.1, -1.1}, {-1.1, 1.1}, {1.1, -1.1}, {1.1, 1.1}}) do
+    local diagonal = 1 / math.sqrt(2)
+    for _, offset in ipairs({{-1, 0}, {1, 0}, {0, -1}, {0, 1},
+        {-diagonal, -diagonal}, {-diagonal, diagonal}, {diagonal, -diagonal}, {diagonal, diagonal}}) do
         local glow = {}
-        glow.face = makeGaugeTexture(gauge, "BACKGROUND", offset[2], offset[1])
+        glow.face = makeGaugeTexture(gauge, "BACKGROUND", offset[2] * threatHalo.iconRadius, offset[1] * threatHalo.iconRadius)
         glow.face:SetTexCoord(unpack(faceCoords))
-        glow.needle = makeGaugeTexture(gauge, "BACKGROUND", offset[2], offset[1])
+        glow.needle = makeGaugeTexture(gauge, "BACKGROUND", offset[2] * threatHalo.iconRadius, offset[1] * threatHalo.iconRadius)
         glow.face:SetBlendMode("ADD")
         glow.needle:SetBlendMode("ADD")
         glow.text = gauge:CreateFontString(nil, "BACKGROUND")
         glow.text:SetFont(style.media.healthFont, threatFontSize)
-        glow.text:SetPoint("LEFT", gauge, "LEFT", gaugeTextOffset + offset[1], offset[2])
+        glow.text:SetPoint("LEFT", gauge, "LEFT", gaugeTextOffset + offset[1] * innerTextScale, offset[2] * innerTextScale)
+        glow.textOuter = gauge:CreateFontString(nil, "BACKGROUND")
+        glow.textOuter:SetFont(style.media.healthFont, threatFontSize)
+        glow.textOuter:SetPoint("LEFT", gauge, "LEFT", gaugeTextOffset + offset[1] * outerTextScale, offset[2] * outerTextScale)
         gauge.glows[#gauge.glows + 1] = glow
     end
     gauge.faceShadow = makeGaugeTexture(gauge, "BORDER", -1)
@@ -242,17 +264,35 @@ local function makeIdentity(button, isTarget, labelOwner)
     end
 end
 
+local function renderStatusBar(fill, fraction, color)
+    fill:SetValue(fraction)
+    if color then
+        fill:SetStatusBarColor(unpack(color))
+        tintBarArtwork(fill.artwork, color)
+    end
+    -- Native value/color updates must never expose the rectangular progress underneath.
+    fill:GetStatusBarTexture():SetAlpha(0)
+    local owner = fill:GetParent()
+    local inset = barShape.border
+    local _, innerRadius = style.GetBarRadii(owner:GetHeight())
+    layoutBarArtwork(fill.artwork, fill, 0, 0, owner:GetWidth() - 2 * inset,
+        owner:GetHeight() - 2 * inset, innerRadius, fraction)
+end
+
 local function makeStatusBar(owner)
-    local track = owner:CreateTexture(nil, "BACKGROUND")
-    track:SetAllPoints(owner)
-    track:SetTexture(style.media.white)
-    track:SetVertexColor(unpack(style.colors.track))
+    local track = makeBarArtwork(owner, "BACKGROUND")
+    tintBarArtwork(track, style.colors.track)
+    layoutBarArtwork(track, owner, 0, 0, owner:GetWidth(), owner:GetHeight(), style.GetBarRadii(owner:GetHeight()))
 
     local fill = CreateFrame("StatusBar", nil, owner)
     fill:SetPoint("TOPLEFT", owner, "TOPLEFT", 1, -1)
     fill:SetPoint("BOTTOMRIGHT", owner, "BOTTOMRIGHT", -1, 1)
     fill:SetStatusBarTexture(style.media.white)
+    -- Keep native StatusBar values and colors, painting progress below its labels.
+    fill:GetStatusBarTexture():SetAlpha(0)
     fill:SetMinMaxValues(0, 1)
+    fill.artwork = makeBarArtwork(fill, "ARTWORK")
+    renderStatusBar(fill, 0, style.colors.track)
     return fill
 end
 
@@ -286,6 +326,7 @@ local function makePanel(unit, nativeButton)
     local health = makeStatusBar(button)
     button.health = health
     local isTarget = unit == "target"
+    if not isTarget then makeCombatFeedback(button) end
     local labelOwner = health
     if isTarget then
         button.resource = makeTargetResourceBar(button)
@@ -294,7 +335,7 @@ local function makePanel(unit, nativeButton)
         labelOwner:SetAllPoints(button)
         labelOwner:SetFrameLevel(button.resource:GetFrameLevel() + 1)
         local layer = makeIndicatorLayer(button, labelOwner)
-        button.raidMark = makeRaidMark(layer, button, 24, 189, -11)
+        button.raidMark = makeMainRaidMark(layer, button, 61)
         button.readyCheck = makeIndicator(layer, button, 32, 68, 16)
     end
     button.center = makeLabel(labelOwner)
@@ -333,6 +374,7 @@ end
 
 local function makePetPanel()
     local button = makeCompactPanel("pet", player, PetFrame, true)
+    makeCombatFeedback(button)
     button.amount = makeLabel(button.health, 12)
     button.amount:SetPoint("LEFT", button, "TOPLEFT", 4, 0)
 
@@ -346,6 +388,8 @@ local function makePetPanel()
     bar:Hide()
     button.resource = bar
     local layer = makeIndicatorLayer(button, bar.fill)
+    button.level = makeLabel(layer, 12)
+    button.level:SetPoint("RIGHT", button, "BOTTOMRIGHT", -4, 0)
     button.raidMark = makeRaidMark(layer, button, 22, 56, 10)
     local _, _, _, markX = button.raidMark:GetPoint()
     -- Reserve the marker and a four-unit gap when it overlaps the name row.
@@ -419,8 +463,7 @@ end
 
 local function renderHealthFill(health, current, maximum, color)
     local fraction = isAmount(current) and isAmount(maximum) and maximum > 0 and math.min(current / maximum, 1)
-    health:SetValue(fraction or 0)
-    health:SetStatusBarColor(unpack(color or style.colors.track))
+    renderStatusBar(health, fraction or 0, color or style.colors.track)
     return fraction
 end
 
@@ -458,6 +501,15 @@ local function unitStatus(unit)
     end
 end
 
+local function updateCombatFeedback(button)
+    local unit = button.unit
+    if not UnitExists(unit) or unitStatus(unit) then
+        renderCombatFeedback(button)
+    else
+        renderCombatFeedback(button, UnitAffectingCombat(unit), UnitThreatSituation(unit))
+    end
+end
+
 local function updatePanel(button)
     local unit = button.unit
     if not UnitExists(unit) then
@@ -488,8 +540,9 @@ local function layoutTargetResource()
         return
     end
     bar:SetWidth(barWidth)
-    layoutBarArtwork(bar.track, bar, 0, 0, barWidth, targetResourceHeight, 2)
-    layoutBarArtwork(bar.fill, bar, 1, -1, (barWidth - 2) * bar.fraction, targetResourceHeight - 2, 1)
+    local outerRadius, innerRadius = style.GetBarRadii(targetResourceHeight)
+    layoutBarArtwork(bar.track, bar, 0, 0, barWidth, targetResourceHeight, outerRadius)
+    layoutBarArtwork(bar.fill, bar, 1, -1, barWidth - 2, targetResourceHeight - 2, innerRadius, bar.fraction)
     if bar.amount:GetStringWidth() <= barWidth then bar.amount:Show() else bar.amount:Hide() end
     bar:Show()
 end
@@ -501,9 +554,10 @@ local function renderResource(button, current, maximum, token)
         bar.amount:SetText("")
         if button == target then
             bar.fraction = nil
-            layoutBarArtwork(bar.fill, bar, 1, -1, 0, targetResourceHeight - 2, 1)
+            local _, innerRadius = style.GetBarRadii(targetResourceHeight)
+            layoutBarArtwork(bar.fill, bar, 1, -1, math.max(0, (bar:GetWidth() or 0) - 2), targetResourceHeight - 2, innerRadius, 0)
         else
-            bar.fill:SetValue(0)
+            renderStatusBar(bar.fill, 0)
         end
         return
     end
@@ -520,8 +574,7 @@ local function renderResource(button, current, maximum, token)
         bar.fraction = fraction
         layoutTargetResource()
     else
-        bar.fill:SetStatusBarColor(unpack(color))
-        bar.fill:SetValue(fraction)
+        renderStatusBar(bar.fill, fraction, color)
         bar:Show()
     end
 end
@@ -804,13 +857,20 @@ local function updateTargetOfTarget()
     renderTargetOfTarget(UnitName(unit), UnitIsPlayer(unit), current, maximum, healthColor(unit), GetRaidTargetIndex(unit))
 end
 
-local function renderPet(name, current, maximum, color, raidIndex)
+local function renderPet(name, current, maximum, color, raidIndex, level)
     local nameLimit = raidIndex and raidIndex ~= 0 and pet.markedNameLimit or pet.fullNameLimit
     local limitChanged = pet.nameLimit ~= nameLimit
     pet.nameLimit = nameLimit
     renderTargetName(pet, name, false, limitChanged)
     renderHealthFill(pet.health, current, maximum, color)
     pet.amount:SetText(color and style.FormatNumber(current) or "")
+    if isAmount(level) and level > 0 then
+        renderLevel(pet.level, math.floor(level))
+        pet.level:Show()
+    else
+        renderLevel(pet.level)
+        pet.level:Hide()
+    end
     renderRaidMark(pet, raidIndex)
 end
 
@@ -830,6 +890,7 @@ local function renderPetStatuses(happiness, inCombat, attacking)
 end
 
 local function updatePetStatuses()
+    updateCombatFeedback(pet)
     if not UnitExists("pet") or unitStatus("pet") then
         renderPetStatuses()
         return
@@ -848,7 +909,7 @@ local function updatePet()
         if not unitStatus(unit) then
             current, maximum, color = UnitHealth(unit), UnitHealthMax(unit), healthColor(unit)
         end
-        renderPet(UnitName(unit), current, maximum, color, GetRaidTargetIndex(unit))
+        renderPet(UnitName(unit), current, maximum, color, GetRaidTargetIndex(unit), UnitLevel(unit))
     end
     updateResource(pet)
     updatePetStatuses()
@@ -883,7 +944,10 @@ local function renderThreat(status, scaledPercent)
     if not color or not isAmount(scaledPercent) then
         gauge.fraction = nil
         gauge.text:SetText("")
-        for _, glow in ipairs(gauge.glows) do glow.text:SetText("") end
+        for _, glow in ipairs(gauge.glows) do
+            glow.text:SetText("")
+            glow.textOuter:SetText("")
+        end
         gauge:Hide()
         return
     end
@@ -897,14 +961,17 @@ local function renderThreat(status, scaledPercent)
         gauge.color = color
         gauge.face:SetVertexColor(unpack(color))
         gauge.needle:SetVertexColor(unpack(color))
+        gauge.text:SetTextColor(unpack(color))
     end
     local text = math.floor(percent + 0.5) .. "%"
-    local alpha = fraction * 0.16
+    local alpha = fraction * threatHalo.iconAlpha
     for _, glow in ipairs(gauge.glows) do
         glow.face:SetVertexColor(color[1], color[2], color[3], alpha)
         glow.needle:SetVertexColor(color[1], color[2], color[3], alpha)
-        glow.text:SetTextColor(color[1], color[2], color[3], alpha)
+        glow.text:SetTextColor(color[1], color[2], color[3], fraction * threatHalo.textInnerAlpha)
         glow.text:SetText(text)
+        glow.textOuter:SetTextColor(color[1], color[2], color[3], fraction * threatHalo.textOuterAlpha)
+        glow.textOuter:SetText(text)
     end
     gauge.text:SetText(text)
     gauge:Show()
@@ -971,6 +1038,7 @@ end
 
 local function updateLiveUnit(button, healthEvent)
     updatePanel(button)
+    if button == player then updateCombatFeedback(button) end
     if not healthEvent then updateIdentity(button) end
     updateResource(button)
     if button == target then
@@ -1001,9 +1069,11 @@ local function refreshPanels(restoreCheck)
         renderResource(target, 4500, 6000, "MANA")
         renderThreat(0, 67)
         renderTargetOfTarget("Дозорная", true, 7200, 12000, style.colors.class.MAGE, 8)
-        renderPet("Ворон", 8400, 12000, style.colors.reaction.friendly, 4)
+        renderPet("Ворон", 8400, 12000, style.colors.reaction.friendly, 4, 80)
         renderResource(pet, 72, 100, "FOCUS")
         renderPetStatuses(3, true, true)
+        renderCombatFeedback(player, true, 0)
+        renderCombatFeedback(pet, true, 3)
         renderRaidMark(player, 1)
         renderRaidMark(target, 7)
         renderPvp("Alliance")
@@ -1113,7 +1183,7 @@ local powerEvents = {
     UNIT_RUNIC_POWER = true, UNIT_MAXRUNIC_POWER = true,
 }
 local compactUnitEvents = {
-    UNIT_HEALTH = true, UNIT_MAXHEALTH = true, UNIT_NAME_UPDATE = true, UNIT_FACTION = true,
+    UNIT_HEALTH = true, UNIT_MAXHEALTH = true, UNIT_NAME_UPDATE = true, UNIT_FACTION = true, UNIT_LEVEL = true,
     PLAYER_FLAGS_CHANGED = true, PLAYER_DEAD = true, PLAYER_ALIVE = true, PLAYER_UNGHOST = true,
 }
 local driver = CreateFrame("Frame")
@@ -1134,15 +1204,16 @@ for _, event in ipairs({
 end
 driver:SetScript("OnUpdate", function(self, elapsed)
     if readyCheckExpires and GetTime() >= readyCheckExpires then clearReadyCheck() end
-    -- Unit combat can end without a matching UNIT_COMBAT event for the pet.
-    if enteredWorld and pet and not preview and pet:IsVisible() then
-        petStatusElapsed = petStatusElapsed + elapsed
-        if petStatusElapsed >= 0.2 then
-            petStatusElapsed = 0
-            updatePetStatuses()
+    -- Refresh aggregate threat even without a selected enemy or a pet combat event.
+    if enteredWorld and player and not preview then
+        unitStatusElapsed = unitStatusElapsed + elapsed
+        if unitStatusElapsed >= 0.2 then
+            unitStatusElapsed = 0
+            if player:IsVisible() then updateCombatFeedback(player) end
+            if pet:IsVisible() then updatePetStatuses() end
         end
     else
-        petStatusElapsed = 0
+        unitStatusElapsed = 0
     end
     if not enteredWorld or not target or preview or not target:IsVisible() then
         threatElapsed = 0
@@ -1193,6 +1264,8 @@ driver:SetScript("OnEvent", function(self, event, unit)
             renderRaidMark(targetOfTarget)
             renderRaidMark(pet)
             renderPetStatuses()
+            renderCombatFeedback(player)
+            renderCombatFeedback(pet)
         end
     elseif event == "PLAYER_REGEN_ENABLED" then
         local pending = not player or preview ~= settings.configMode
@@ -1241,6 +1314,7 @@ driver:SetScript("OnEvent", function(self, event, unit)
             updatePetStatuses()
         elseif event == "UNIT_COMBAT" or event == "UNIT_FLAGS" then
             if unit and (unit == "pet" or UnitIsUnit(unit, "pet")) then updatePetStatuses() end
+            if unit and (unit == "player" or UnitIsUnit(unit, "player")) then updateCombatFeedback(player) end
         elseif powerEvents[event] then
             if unit == "player" then updateResource(player) end
             if unit == "target" then updateResource(target) end
@@ -1249,6 +1323,8 @@ driver:SetScript("OnEvent", function(self, event, unit)
                 if event == "UNIT_HAPPINESS" then updatePetStatuses() end
             end
         elseif event == "UNIT_THREAT_SITUATION_UPDATE" or event == "UNIT_THREAT_LIST_UPDATE" then
+            updateCombatFeedback(player)
+            updateCombatFeedback(pet)
             if not unit or unit == "player" or unit == "target" or UnitIsUnit(unit, "target") then
                 updateThreat()
             end

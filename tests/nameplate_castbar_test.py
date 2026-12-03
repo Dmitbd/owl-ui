@@ -28,6 +28,16 @@ local bar = hp.castBar
 assert(bar and bar:IsShown(), "selected variant 2 castbar is absent")
 assert(bar.nameText.text == "Fireball" and bar.timeText.text == "1,5с", "spell name and exact remaining seconds must be inside")
 assert(math.abs(bar.value - 0.4) < 0.000001 and bar.height == 14)
+assert(bar.fill.alpha == 0 and #bar.fillArtwork == 9 and #bar.trackArtwork == 9 and #bar.borderArtwork == 9,
+    "cast progress, track and border must all replace the rectangular fill")
+assert(math.abs(bar.fillArtwork.width - 35.64) < 0.000001 and bar.fillArtwork.height == 14
+    and bar.fillArtwork.radius == 2 and bar.borderArtwork.radius == 3
+    and bar.borderArtwork.height == 16 and bar.borderArtwork.x == -1,
+    "rounded castbar changed content size or failed to follow the API fraction")
+assert(bar.fillArtwork[1]:GetTexture() == OwlStyle.media.unitFrameBar and bar.fillArtwork[1].coords[1] == 112/128,
+    "castbar must use the existing rounded texture atlas")
+assert(bar.fillArtwork[1].vertex[1] == 181/255 and bar.fillArtwork[1].vertex[2] == 110/255,
+    "cast progress lost the shared cast colour")
 assert(bar.iconImage:GetTexture() == "Interface\\Icons\\Fireball" and bar.iconFrame.width == 16 and bar.iconFrame.height == 16)
 assert(bar.anchor[1] == "TOPLEFT" and bar.anchor[2] == hp and bar.anchor[3] == "BOTTOMLEFT" and bar.anchor[5] == -7)
 assert(bar.nameText.anchor[2] == bar and bar.timeText.anchor[2] == bar)
@@ -43,6 +53,7 @@ assert(first.cast.alpha == 0, "native cast frame alpha can be restored while the
 clockTime = 11.5
 driver:OnUpdate(0.001)
 assert(bar.timeText.text == "1,0с" and math.abs(bar.value-0.6)<0.000001, "time must advance independently of HP refresh")
+assert(math.abs(bar.fillArtwork.width - 53.46) < 0.000001, "rounded progress did not advance with the timer")
 unitCasts.target.endMS = 13500
 driver:OnUpdate(0.001)
 assert(bar.timeText.text == "2,0с", "cast delay must use the new API end time")
@@ -125,6 +136,31 @@ first.cast.maximum = 100
 first.cast.value = 50
 driver:OnUpdate(0.001)
 assert(bar:IsShown())
+local roundedFill, roundedTrack, roundedBorder = bar.fillArtwork, bar.trackArtwork, bar.borderArtwork
+local textureCount = #bar.textures
+first.cast.value = 0
+driver:OnUpdate(0.001)
+assert(bar:IsShown() and bar.value == 0 and roundedFill.width == 0)
+for _, piece in ipairs(roundedFill) do assert(not piece:IsShown(), "zero native cast value left a visible progress cap") end
+first.cast.value = 0.1
+driver:OnUpdate(0.001)
+assert(math.abs(roundedFill.width - 0.0891) < 0.000001 and math.abs(roundedFill[1].width - 0.0891) < 0.000001,
+    "tiny cast progress must crop the leading silhouette rather than round the internal edge")
+assert(not roundedFill[2]:IsShown() and not roundedFill[5]:IsShown() and not roundedFill[8]:IsShown())
+first.cast.value = 200
+first.health.width = 200
+driver:OnUpdate(0.2)
+assert(bar.width == 162 and roundedFill.width == 162 and roundedTrack.width == 162 and roundedBorder.width == 164,
+    "cast resize must update progress, track and border together and clamp over-range values")
+first.cast.value = -10
+driver:OnUpdate(0.001)
+for _, piece in ipairs(roundedFill) do assert(not piece:IsShown(), "negative native cast value painted progress") end
+first.cast.value = 50
+first.health.width = 110
+driver:OnUpdate(0.2)
+assert(bar.fillArtwork == roundedFill and bar.trackArtwork == roundedTrack and bar.borderArtwork == roundedBorder
+    and #bar.textures == textureCount and math.abs(roundedFill.width - 44.55) < 0.000001,
+    "cast progress must reuse textures after hiding zero progress and resizing")
 first.visible = false
 first:OnHide()
 assert(not bar:IsShown() and first.cast.alpha == 0 and first.castBorder.alpha == 0, "plate disappearance restored old cast art")

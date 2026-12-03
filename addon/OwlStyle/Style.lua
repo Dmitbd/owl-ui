@@ -84,6 +84,19 @@ colors.threatGauge = {
     [2] = colors.threat[2],
     [3] = colors.threat[3],
 }
+colors.frameCombat = {
+    combat = colors.reaction.neutral,
+    warning = colors.cast,
+    aggro = colors.reaction.hostile,
+}
+
+OwlStyle.effects = {
+    threatHalo = {
+        iconRadius = 1.5, iconAlpha = 0.06,
+        textInnerRadiusRatio = 0.1, textOuterRadiusRatio = 1/6,
+        textInnerAlpha = 0.14, textOuterAlpha = 0.05,
+    },
+}
 
 -- Normalized cells in the 4-by-4 UnitFrames texture atlas.
 OwlStyle.iconTexCoords = {
@@ -116,6 +129,72 @@ OwlStyle.unitFrameBarTexCoords = {
     rounded = {u = {112/128, 116/128, 124/128, 1}, v = {0, 4/128, 12/128, 16/128}},
     glow = {u = glowTexCoords, v = glowTexCoords},
 }
+
+OwlStyle.barShape = {border = 1, referenceHeight = 8, referenceRadius = 2}
+
+function OwlStyle.GetBarRadii(height)
+    if type(height) ~= "number" or height ~= height or height <= 0 or height == math.huge then return 0, 0 end
+    local shape = OwlStyle.barShape
+    local radius = math.floor(shape.referenceRadius * math.sqrt(height / shape.referenceHeight) + 0.5)
+    radius = math.min(height / 2, math.max(1, radius))
+    return radius, math.max(0, radius - shape.border)
+end
+
+-- Texture-only drawing primitives; consumers own frames, values, events and visibility.
+function OwlStyle.CreateBarArtwork(owner, layer, shape)
+    local coordinates = OwlStyle.unitFrameBarTexCoords[shape or "rounded"]
+    local textures = {coordinates = coordinates}
+    for row = 1, 3 do
+        for column = 1, 3 do
+            local texture = owner:CreateTexture(nil, layer)
+            texture:SetTexture(OwlStyle.media.unitFrameBar)
+            texture:SetTexCoord(coordinates.u[column], coordinates.u[column + 1],
+                coordinates.v[row], coordinates.v[row + 1])
+            textures[#textures + 1] = texture
+        end
+    end
+    return textures
+end
+
+function OwlStyle.LayoutBarArtwork(textures, owner, x, y, width, height, radius, fraction)
+    local progress = fraction == nil and 1 or math.max(0, math.min(1, fraction))
+    local clippedWidth = math.max(0, width) * progress
+    if textures.owner == owner and textures.fullWidth == width and textures.height == height and textures.x == x
+        and textures.y == y and textures.radius == radius and textures.fraction == progress then return end
+    textures.width, textures.fullWidth, textures.fraction = clippedWidth, width, progress
+    textures.height, textures.x, textures.y, textures.radius = height, x, y, radius
+    textures.owner = owner
+    local capX, capY = math.min(radius, math.max(0, width) / 2), math.min(radius, math.max(0, height) / 2)
+    local widths, heights = {capX, width - 2 * capX, capX}, {capY, height - 2 * capY, capY}
+    local top = y
+    for row = 1, 3 do
+        local left = x
+        for column = 1, 3 do
+            local texture = textures[(row - 1) * 3 + column]
+            local shownWidth = math.min(widths[column], math.max(0, clippedWidth - (left - x)))
+            texture.barVisible = width > 0 and height > 0 and shownWidth > 0 and heights[row] > 0
+            if not texture.barVisible then
+                texture:Hide()
+            else
+                texture:ClearAllPoints()
+                texture:SetPoint("TOPLEFT", owner, "TOPLEFT", left, top)
+                local coordinates = textures.coordinates
+                local u1, u2 = coordinates.u[column], coordinates.u[column + 1]
+                texture:SetTexCoord(u1, u1 + (u2 - u1) * shownWidth / widths[column],
+                    coordinates.v[row], coordinates.v[row + 1])
+                texture:SetWidth(shownWidth)
+                texture:SetHeight(heights[row])
+                texture:Show()
+            end
+            left = left + widths[column]
+        end
+        top = top - heights[row]
+    end
+end
+
+function OwlStyle.TintBarArtwork(textures, r, g, b, alpha)
+    for _, texture in ipairs(textures) do texture:SetVertexColor(r, g, b, alpha or 1) end
+end
 
 local numberSuffixes = {"k", "m", "b"}
 

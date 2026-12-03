@@ -17,7 +17,7 @@ local CAST_COLOR = STYLE.colors.cast
 local REACTION_COLORS = STYLE.colors.reaction
 local CLASS_COLORS = STYLE.colors.class
 local TRACK_COLOR = STYLE.colors.track
-local BORDER_SIZE = 1
+local BORDER_SIZE = STYLE.barShape.border
 local HOVER_OPACITY = 0.30
 local TARGET_ARROW_GAP = 6
 local TARGET_ARROW_SIZE = 18
@@ -205,20 +205,51 @@ local function FindAttackableTargetPlate()
     return match, matchName
 end
 
+local function SetArtworkShown(artwork, shown)
+    for _, texture in ipairs(artwork or {}) do
+        if shown and texture.barVisible then texture:Show() else texture:Hide() end
+    end
+end
+
+local function CreateRoundedBarArtwork(bar, aggro)
+    -- Create the glow first so the permanent dark border covers its interior.
+    if aggro then
+        bar.aggroArtwork = STYLE.CreateBarArtwork(bar, "BACKGROUND", "glow")
+        STYLE.TintBarArtwork(bar.aggroArtwork, AGGRO_COLOR[1], AGGRO_COLOR[2], AGGRO_COLOR[3], 0.65)
+        SetArtworkShown(bar.aggroArtwork, false)
+        bar.aggroOutline = STYLE.CreateBarArtwork(bar, "BACKGROUND")
+        STYLE.TintBarArtwork(bar.aggroOutline, AGGRO_COLOR[1], AGGRO_COLOR[2], AGGRO_COLOR[3], 0.95)
+        SetArtworkShown(bar.aggroOutline, false)
+    end
+    bar.borderArtwork = STYLE.CreateBarArtwork(bar, "BACKGROUND")
+    bar.trackArtwork = STYLE.CreateBarArtwork(bar, "BORDER")
+    bar.fillArtwork = STYLE.CreateBarArtwork(bar, "ARTWORK")
+    STYLE.TintBarArtwork(bar.borderArtwork, unpack(TRACK_COLOR))
+    STYLE.TintBarArtwork(bar.trackArtwork, unpack(TRACK_COLOR))
+    bar:GetStatusBarTexture():SetAlpha(0)
+end
+
+local function UpdateRoundedBarArtwork(bar)
+    local width, height = bar:GetWidth(), bar:GetHeight()
+    local outerRadius, innerRadius = STYLE.GetBarRadii(height)
+    local minimum, maximum = bar:GetMinMaxValues()
+    local value = bar:GetValue()
+    local fraction = maximum and minimum and value and maximum > minimum
+        and math.max(0, math.min(1, (value - minimum) / (maximum - minimum))) or 0
+    STYLE.LayoutBarArtwork(bar.borderArtwork, bar, -BORDER_SIZE, BORDER_SIZE,
+        width + 2 * BORDER_SIZE, height + 2 * BORDER_SIZE, outerRadius)
+    STYLE.LayoutBarArtwork(bar.trackArtwork, bar, 0, 0, width, height, innerRadius)
+    STYLE.LayoutBarArtwork(bar.fillArtwork, bar, 0, 0, width, height, innerRadius, fraction)
+    STYLE.TintBarArtwork(bar.fillArtwork, bar:GetStatusBarColor())
+    bar:GetStatusBarTexture():SetAlpha(0)
+end
+
 local function CreateHealthBar(health)
     local bar = CreateFrame("StatusBar", nil, health)
     bar:SetHeight(BAR_HEIGHT)
     bar:SetStatusBarTexture(STYLE.media.white)
 
-    local track = bar:CreateTexture(nil, "BACKGROUND")
-    track:SetAllPoints(bar)
-    track:SetTexture(unpack(TRACK_COLOR))
-
-    local border = CreateFrame("Frame", nil, bar)
-    border:SetPoint("TOPLEFT", bar, "TOPLEFT", -BORDER_SIZE, BORDER_SIZE)
-    border:SetPoint("BOTTOMRIGHT", bar, "BOTTOMRIGHT", BORDER_SIZE, -BORDER_SIZE)
-    border:SetBackdrop({edgeFile = STYLE.media.white, edgeSize = BORDER_SIZE})
-    border:SetBackdropBorderColor(TRACK_COLOR[1], TRACK_COLOR[2], TRACK_COLOR[3], 1)
+    CreateRoundedBarArtwork(bar, true)
 
     local healthText = bar:CreateFontString(nil, "OVERLAY")
     local percentText = bar:CreateFontString(nil, "OVERLAY")
@@ -293,10 +324,11 @@ local function RestoreNativeIndicators(state)
         state.threatCoords = nil
     end
     if state.highlightAlpha ~= nil then
-        state.highlight:SetAlpha(state.highlightAlpha)
-        state.highlight:SetTexCoord(unpack(state.highlightCoords))
+        local alpha, coords = state.highlightAlpha, state.highlightCoords
         state.highlightAlpha = nil
         state.highlightCoords = nil
+        state.highlight:SetAlpha(alpha)
+        state.highlight:SetTexCoord(unpack(coords))
     end
 end
 
@@ -306,7 +338,11 @@ local function HideOwlBar(state)
     HideCastBar(state)
     HideDebuffIcons(state)
     state.auraGUID, state.auraName = nil, nil
-    if state.hover then state.hover:Hide() end
+    SetArtworkShown(state.hover, false)
+    if state.bar then
+        SetArtworkShown(state.bar.aggroArtwork, false)
+        SetArtworkShown(state.bar.aggroOutline, false)
+    end
     if state.leftArrow then
         state.leftArrow:Hide()
         state.rightArrow:Hide()
@@ -438,6 +474,20 @@ local function HideNativeIndicators(state)
         local alpha = state.highlight:GetAlpha()
         if state.highlightAlpha == nil or alpha > 0 then state.highlightAlpha = alpha end
         state.highlightCoords = state.highlightCoords or {state.highlight:GetTexCoord()}
+        if not state.highlightHooked then
+            hooksecurefunc(state.highlight, "Show", function(region)
+                if state.highlightAlpha ~= nil then region:SetAlpha(0); region:SetTexCoord(0, 0, 0, 0) end
+            end)
+            hooksecurefunc(state.highlight, "SetAlpha", function(region, value)
+                if state.highlightAlpha ~= nil and value ~= 0 then region:SetAlpha(0) end
+            end)
+            hooksecurefunc(state.highlight, "SetTexCoord", function(region, a, b, c, d)
+                if state.highlightAlpha ~= nil and (a ~= 0 or b ~= 0 or c ~= 0 or d ~= 0) then
+                    region:SetTexCoord(0, 0, 0, 0)
+                end
+            end)
+            state.highlightHooked = true
+        end
         state.highlight:SetAlpha(0)
         state.highlight:SetTexCoord(0, 0, 0, 0)
     end
@@ -453,40 +503,31 @@ local function UpdateAggroGlow(state)
     local red, green
     if native and native:IsShown() then red, green = native:GetVertexColor() end
     local hasAggro = red and red > 0.7 and green < 0.1
-    if hasAggro and not state.aggroEdges then
-        state.aggroEdges = {}
-        for distance, alpha in ipairs({0.95, 0.32, 0.18, 0.07}) do
-            local offset = BORDER_SIZE + distance
-            local edge = CreateFrame("Frame", nil, state.bar)
-            edge:SetPoint("TOPLEFT", state.bar, "TOPLEFT", -offset, offset)
-            edge:SetPoint("BOTTOMRIGHT", state.bar, "BOTTOMRIGHT", offset, -offset)
-            edge:SetBackdrop({edgeFile = STYLE.media.white, edgeSize = 1})
-            edge:SetBackdropBorderColor(AGGRO_COLOR[1], AGGRO_COLOR[2], AGGRO_COLOR[3], alpha)
-            state.aggroEdges[distance] = edge
-        end
-    end
-    for _, edge in ipairs(state.aggroEdges or {}) do
-        if hasAggro then edge:Show() else edge:Hide() end
-    end
+    local bar = state.bar
+    local height = bar:GetHeight()
+    local radius = STYLE.GetBarRadii(height)
+    STYLE.LayoutBarArtwork(bar.aggroArtwork, bar, -5, 5, bar:GetWidth() + 10, height + 10, radius + 4)
+    STYLE.LayoutBarArtwork(bar.aggroOutline, bar, -2, 2, bar:GetWidth() + 4, height + 4, radius + 1)
+    SetArtworkShown(bar.aggroArtwork, hasAggro)
+    SetArtworkShown(bar.aggroOutline, hasAggro)
 end
 
 local function UpdateMouseoverHighlight(state)
     local native = state.highlight
     if not native then return end
     if not state.hover then
-        local hover = state.bar:CreateTexture(nil, "OVERLAY")
-        hover:SetAllPoints(state.bar)
-        hover:SetTexture(STYLE.colors.hover[1], STYLE.colors.hover[2], STYLE.colors.hover[3], HOVER_OPACITY)
+        local hover = STYLE.CreateBarArtwork(state.bar, "OVERLAY")
         state.hover = hover
+        state.bar.hoverArtwork = hover
     end
 
     -- The native shown state drives hover while its artwork stays suppressed.
-    if native:IsShown() then
-        state.hover:SetAlpha(state.highlightAlpha)
-        state.hover:Show()
-    else
-        state.hover:Hide()
-    end
+    local height = state.bar:GetHeight()
+    local _, radius = STYLE.GetBarRadii(height)
+    STYLE.LayoutBarArtwork(state.hover, state.bar, 0, 0, state.bar:GetWidth(), height, radius)
+    STYLE.TintBarArtwork(state.hover, STYLE.colors.hover[1], STYLE.colors.hover[2], STYLE.colors.hover[3],
+        HOVER_OPACITY * (state.highlightAlpha or 1))
+    SetArtworkShown(state.hover, native:IsShown())
 end
 
 local function SuppressNativeHealth(state)
@@ -747,14 +788,7 @@ local function CreatePlateCastBar(hp)
     bar:SetStatusBarColor(unpack(CAST_COLOR))
     bar:SetMinMaxValues(0, 1)
     bar:SetPoint("TOPLEFT", hp, "BOTTOMLEFT", 0, -CAST_OFFSET_Y)
-    local track = bar:CreateTexture(nil, "BACKGROUND")
-    track:SetAllPoints(bar)
-    track:SetTexture(unpack(TRACK_COLOR))
-    local border = CreateFrame("Frame", nil, bar)
-    border:SetPoint("TOPLEFT", bar, "TOPLEFT", -1, 1)
-    border:SetPoint("BOTTOMRIGHT", bar, "BOTTOMRIGHT", 1, -1)
-    border:SetBackdrop({edgeFile = STYLE.media.white, edgeSize = 1})
-    border:SetBackdropBorderColor(TRACK_COLOR[1], TRACK_COLOR[2], TRACK_COLOR[3], 1)
+    CreateRoundedBarArtwork(bar)
     local icon = CreateFrame("Frame", nil, bar)
     icon:SetWidth(CAST_ICON_SIZE)
     icon:SetHeight(CAST_ICON_SIZE)
@@ -795,6 +829,7 @@ local function UpdateCastBar(state, unit, now)
     bar:SetWidth(hp:GetWidth())
     bar.nameText:SetWidth(math.max(1, hp:GetWidth() - 40))
     bar:SetValue(data.fraction)
+    UpdateRoundedBarArtwork(bar)
     bar.nameText:SetText(data.name or "")
     bar.timeText:SetText(data.remaining and (data.estimated and "~" or "")
         .. string.format("%.1f", data.remaining):gsub("%.", ",") .. "с" or "")
@@ -1029,12 +1064,12 @@ local function UpdateHealthBar(plate, state)
         if state.defaultBar then state.defaultBar:Hide() end
         state.bar = state.bar or CreateHealthBar(health)
         HideNativeIndicators(state)
-        UpdateAggroGlow(state)
-        UpdateMouseoverHighlight(state)
         if not PositionHealthBar(plate, state) then
             state.bar:Hide()
             return false
         end
+        UpdateAggroGlow(state)
+        UpdateMouseoverHighlight(state)
         bar = state.bar
     else
         HideOwlBar(state)
@@ -1045,6 +1080,7 @@ local function UpdateHealthBar(plate, state)
     bar:SetMinMaxValues(health:GetMinMaxValues())
     bar:SetValue(health:GetValue())
     UpdateHealthColor(bar, state)
+    if bar == state.bar then UpdateRoundedBarArtwork(bar) end
     bar:Show()
     return true
 end
@@ -1191,6 +1227,10 @@ driver:SetScript("OnUpdate", function(_, delta)
     for plate, state in pairs(plates) do
         -- Names and selection can change between throttled HP updates.
         if state.nameAlpha ~= nil then SuppressName(state) end
+        if state.highlightAlpha ~= nil then
+            state.highlight:SetAlpha(0)
+            state.highlight:SetTexCoord(0, 0, 0, 0)
+        end
         if state.classificationHidden then
             SuppressClassificationIcons(state)
             SuppressLevel(state)

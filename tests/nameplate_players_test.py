@@ -37,7 +37,7 @@ end
 driver:OnUpdate(0.001)
 for _, plate in ipairs(children) do
     local bar=plate.health.bars[1]
-    assert(bar and bar:IsShown() and bar.height==8 and bar.borderFrame,
+    assert(bar and bar:IsShown() and bar.height==8 and bar.borderArtwork and bar.fill.alpha==0,
         plate.class..": first appearance without unit used the old frame")
     assert(math.abs(bar.width-89.1)<0.000001 and bar.anchor[5]==10)
     assert(not plate.name:IsShown() and not plate.level:IsShown(),plate.class..": name/level not suppressed")

@@ -15,9 +15,12 @@ function texture(path, alpha, blend)
         GetAlpha = function(self) return self.alpha end,
         SetAlpha = function(self, value) self.alpha = value end,
         SetAllPoints = function(self, frame) self.cover = frame end,
+        ClearAllPoints = function(self) self.anchor = nil end,
         SetPoint = function(self, ...) self.anchor = {...} end,
         SetWidth = function(self, value) self.width = value end,
         SetHeight = function(self, value) self.height = value end,
+        GetWidth = function(self) return self.width or 0 end,
+        GetHeight = function(self) return self.height or 0 end,
         SetVertexColor = function(self, ...) self.vertex = {...} end,
         GetTexCoord = function(self) return unpack(self.coords or {0.1, 0.2, 0.1, 0.8, 0.9, 0.2, 0.9, 0.8}) end,
         SetTexCoord = function(self, ...) self.coords = {...} end,
@@ -79,7 +82,7 @@ function makePlate(color, isNameplate, borderInHealth, label)
         GetObjectType = function() return "StatusBar" end,
         GetStatusBarTexture = function(self) return self.fill end,
         GetStatusBarColor = function(self) return unpack(self.color) end,
-        GetMinMaxValues = function(self) return 0, self.maximum or 100 end,
+        GetMinMaxValues = function(self) return self.minimum or 0, self.maximum or 100 end,
         GetValue = function(self) return self.hp end,
         IsShown = function(self) return self.visible end,
         GetRegions = function() if borderInHealth then return border end end,
@@ -262,11 +265,9 @@ function CreateFrame(kind, name, parent)
         CreateFontString = createFontString,
         CreateTexture = function(self, _, layer)
             local layerTexture = texture("")
-            if layer == "BACKGROUND" then
-                self.track = layerTexture
-            else
-                self.overlay = layerTexture
-            end
+            layerTexture.layer = layer
+            self.textures = self.textures or {}
+            self.textures[#self.textures + 1] = layerTexture
             return layerTexture
         end,
         SetAllPoints = function(self, frame) self.cover = frame end,
@@ -281,11 +282,15 @@ function CreateFrame(kind, name, parent)
         GetWidth = function(self) return self.width end,
         GetEffectiveScale = function() return parent:GetEffectiveScale() end,
         SetHeight = function(self, height) self.height = height end,
+        GetHeight = function(self) return self.height end,
         SetStatusBarTexture = function(self, path) self.fill = texture(path, 1) end,
         GetStatusBarTexture = function(self) return self.fill end,
         SetStatusBarColor = function(self, ...) self.color = {...} end,
+        GetStatusBarColor = function(self) return unpack(self.color) end,
         SetMinMaxValues = function(self, minValue, maxValue) self.minValue, self.maxValue = minValue, maxValue end,
+        GetMinMaxValues = function(self) return self.minValue, self.maxValue end,
         SetValue = function(self, value) self.value = value end,
+        GetValue = function(self) return self.value end,
         Show = function(self) self.visible = true end,
         Hide = function(self) self.visible = false end,
     }
@@ -300,6 +305,12 @@ lua.execute(r"""
 assert(driver.OnUpdate)
 driver:OnUpdate(0.016)
 local style = hostile.health.bars[1]
+assert(style.fill.alpha == 0, "rectangular replacement HP fill must be hidden on the first frame")
+assert(style.fillArtwork and #style.fillArtwork == 9, "HP progress needs rounded artwork")
+assert(math.abs(style.fillArtwork.width - 56.133) < 0.000001, "rounded HP fill must follow the actual 63% value")
+assert(style.borderArtwork.radius == 2 and style.borderArtwork.height == 10 and style.borderArtwork.x == -1,
+    "rounded HP border must stay one unit outside the original 8-unit content")
+assert(style.trackArtwork.radius == 1 and style.fillArtwork.radius == 1)
 assert(findLabel(style, "63%") and findLabel(style, "—"), "normalized native HP must show a percent, not a fabricated absolute HP")
 assert(findLabel(style, "—").anchor[1] == "LEFT" and findLabel(style, "63%").anchor[1] == "RIGHT", "health and percent must occupy opposite ends")
 assert(hostile.elite.alpha == 0 and hostile.boss.alpha == 0 and hostile.rare.alpha == 0, "native dragon, rare dragon or difficulty skull remains visible")
@@ -382,23 +393,28 @@ assert(hostile.level.alpha == 0, "enemy level is still drawn")
 assert(hostile.threat.coords and hostile.threat.coords[1] == 0 and hostile.threat.coords[4] == 0, "native aggro art remains visible")
 hostile.threat:Show()
 driver:OnUpdate(0.2)
-assert(style.glows and #style.glows >= 3 and style.glows[1].visible, "custom soft aggro glow is missing")
-for _, edge in ipairs(style.glows) do
-    assert(edge.points.TOPLEFT[1] == style and edge.points.BOTTOMRIGHT[1] == style)
+assert(style.aggroArtwork and #style.aggroArtwork == 9 and style.aggroArtwork[1].visible, "custom soft aggro glow is missing")
+assert(style.aggroOutline and style.aggroOutline[1]:IsShown() and style.aggroOutline.radius == 3
+    and style.aggroOutline.x == -2 and style.aggroOutline.height == 12
+    and style.aggroOutline[1].vertex[4] == 0.95,
+    "rounded aggro must preserve the original bright one-unit contour outside the dark border")
+for _, edge in ipairs(style.aggroArtwork) do
+    assert(edge.anchor[2] == style and edge.layer == "BACKGROUND", "aggro must stay below rounded HP")
 end
 hostile.threat.vertex = {1, 0.6, 0}
 driver:OnUpdate(0.2)
-assert(not style.glows[1].visible, "orange threat warning is being treated as full aggro")
+assert(not style.aggroArtwork[1].visible, "orange threat warning is being treated as full aggro")
+assert(not style.aggroOutline[1]:IsShown())
 hostile.threat:Hide()
 driver:OnUpdate(0.2)
-assert(not style.glows[1].visible)
+assert(not style.aggroArtwork[1].visible)
 assert(plainFriendly and plainFriendly.visible and plainFriendly.cover == friendly.health)
 assert(plainFriendly.color[2] == 173/255 and plainFriendly.value == 63)
 assert(plainFriendly.fill:GetTexture() == "stock bar" and plainFriendly.fill.alpha == 0.8)
-assert(plainFriendly.overlay.cover == friendly.border and plainFriendly.overlay.alpha == 0.9)
+assert(plainFriendly.textures[1].cover == friendly.border and plainFriendly.textures[1].alpha == 0.9)
 assert(plainNeutral and plainNeutral.visible and plainNeutral.height == 8 and plainNeutral.anchor[2] == neutral,
     "yellow plates must use the agreed style before selecting any target")
-assert(plainNeutral.borderFrame and neutral.level.alpha == 0)
+assert(plainNeutral.borderArtwork and neutral.level.alpha == 0)
 assert(style.color[1] == 199/255 and style.color[2] == 64/255 and style.color[3] == 64/255)
 assert(plainNeutral.color[1] == 217/255 and plainNeutral.color[2] == 196/255 and plainNeutral.color[3] == 92/255)
 for _, plate in ipairs({hostile, friendly, neutral}) do
@@ -408,21 +424,29 @@ assert(#unrelated.health.bars == 0 and unrelated.health.fill.alpha == 0.8)
 hostile.highlight:Show()
 hostile.health.hp = 29
 driver:OnUpdate(0.2)
-assert(style.overlay:IsShown() and style.overlay.cover == style and style.value == 29)
-assert(style.overlay.color[4] == 0.30 and hostile.highlight.alpha == 0)
+assert(style.hoverArtwork[1]:IsShown() and style.hoverArtwork[1].anchor[2] == style and style.value == 29)
+assert(style.hoverArtwork[1].vertex[4] == 0.30 * 0.75 and hostile.highlight.alpha == 0)
 hostile.highlight:Hide()
 driver:OnUpdate(0.2)
-assert(not style.overlay:IsShown())
+assert(not style.hoverArtwork[1]:IsShown())
+
+-- Client writes must not flash the rectangular native highlight between HP ticks.
+hostile.highlight:SetAlpha(1)
+hostile.highlight:SetTexCoord(0, 1, 0, 1)
+hostile.highlight:Show()
+assert(hostile.highlight.alpha == 0 and hostile.highlight.coords[2] == 0,
+    "native rectangular hover flashed over rounded corners between updates")
+hostile.highlight:Hide()
 
 for _, withAggro in ipairs({false, true}) do
     hostile.highlight:Show()
     hostile.threat.visible = withAggro
     hostile.threat.vertex = {1, 0, 0}
     driver:OnUpdate(0.2)
-    assert(style.overlay:IsShown())
+    assert(style.hoverArtwork[1]:IsShown())
     hostile.visible = false
     hostile:OnHide()
-    assert(not style.visible and not style.overlay:IsShown())
+    assert(not style.visible and not style.hoverArtwork[1]:IsShown())
     assert(hostile.highlight.alpha == 0, "OnHide restored the old hover graphic")
     assert(hostile.highlight.coords and hostile.highlight.coords[1] == 0, "native hover must remain blank while fading out")
     assert(hostile.level.alpha == 0 and hostile.name.alpha == 0 and hostile.threat.coords[1] == 0)
@@ -436,12 +460,13 @@ for _, withAggro in ipairs({false, true}) do
     hostile.health:OnShow()
     assert(hostile.highlight.alpha == 0, "native hover must already be hidden on reuse")
     driver:OnUpdate(0.016)
-    assert(style.visible and style.overlay:IsShown() and style.overlay.alpha == 0.75)
-    assert(style.glows[1].visible == withAggro)
+    assert(style.visible and style.hoverArtwork[1]:IsShown() and style.hoverArtwork[1].vertex[4] == 0.30 * 0.75)
+    assert(style.aggroArtwork[1].visible == withAggro)
+    assert(style.aggroOutline[1]:IsShown() == withAggro)
 end
 hostile.highlight:Hide()
 driver:OnUpdate(0.2)
-assert(not style.overlay:IsShown())
+assert(not style.hoverArtwork[1]:IsShown())
 
 hostile.visible = false
 hostile:OnHide()
@@ -479,14 +504,14 @@ for _, hasTarget in ipairs({false, true, false}) do
 end
 neutral.highlight:Show()
 driver:OnUpdate(0.2)
-assert(plainNeutral.overlay:IsShown())
+assert(plainNeutral.hoverArtwork[1]:IsShown())
 neutral.visible = false
 neutral:OnHide()
 assert(not plainNeutral.visible and neutral.highlight.alpha == 0 and neutral.level.alpha == 0)
 neutral.visible = true
 neutral:OnShow()
 driver:OnUpdate(0.016)
-assert(plainNeutral.visible and plainNeutral.overlay:IsShown())
+assert(plainNeutral.visible and plainNeutral.hoverArtwork[1]:IsShown())
 neutral.health.color = {1, 0, 0}
 driver:OnUpdate(0.2)
 assert(plainNeutral.visible and #neutral.health.bars == 1)
@@ -632,5 +657,72 @@ children[#children + 1] = fallbackPlate
 driver:OnUpdate(0.2)
 local fallbackLabel = findLabel(fallbackPlate.health.bars[1], "63%")
 assert(fallbackLabel.font[1] == "Fonts\\FRIZQT__.TTF", "an unavailable custom font must use the built-in game font without another addon")
+
+-- Progress clipping must survive zero, tiny widths, resize and pooled frame reuse.
+local rounded = makePlate({1, 0, 0}, true, false, "Rounded health")
+children[#children + 1] = rounded
+rounded.highlight:Show(); rounded.threat:Show()
+driver:OnUpdate(0.016)
+local shape = rounded.health.bars[1]
+local fill, hover, glow = shape.fillArtwork, shape.hoverArtwork, shape.aggroArtwork
+local textureCount = #shape.textures
+assert(fill[1]:GetTexture() == OwlStyle.media.unitFrameBar and fill[1].coords[1] == 112/128,
+    "HP must use the already-loaded rounded mask")
+assert(shape.borderArtwork[1].vertex[1] == 27/255, "aggro replaced the permanent dark border")
+rounded.health.hp = 0
+driver:OnUpdate(0.2)
+for _, piece in ipairs(fill) do assert(not piece:IsShown(), "zero HP left a visible rounded progress cap") end
+rounded.health.hp = 0.1
+driver:OnUpdate(0.2)
+assert(math.abs(fill.width - 0.0891) < 0.000001 and math.abs(fill[1].width - 0.0891) < 0.000001,
+    "near-zero HP must crop the full silhouette without squeezing rounded caps")
+assert(not fill[2]:IsShown() and not fill[5]:IsShown() and not fill[8]:IsShown())
+rounded.health.minimum, rounded.health.maximum, rounded.health.hp = 20, 120, 70
+rounded.health.width = 200
+driver:OnUpdate(0.2)
+assert(shape.width == 162 and fill.width == 81 and shape.trackArtwork.width == 162 and shape.borderArtwork.width == 164,
+    "resized HP must preserve the native range and refresh every rounded layer")
+assert(not fill[3]:IsShown() and not fill[6]:IsShown() and not fill[9]:IsShown(),
+    "half HP must have a straight internal progress edge")
+assert(hover.width == 162 and glow.width == 172)
+rounded.health.maximum = 20
+driver:OnUpdate(0.2)
+for _, piece in ipairs(fill) do assert(not piece:IsShown(), "empty range must hide all progress") end
+rounded.health.minimum, rounded.health.maximum, rounded.health.hp = 0, 100, 500
+driver:OnUpdate(0.2)
+assert(fill.width == 162, "over-range HP must not spill over the rounded track")
+rounded.health.width = 0.4
+driver:OnUpdate(0.2)
+for _, art in ipairs({hover, glow}) do
+    assert(not art[2]:IsShown() and not art[5]:IsShown() and not art[8]:IsShown(),
+        "showing hover/aggro revived zero-width center patches after resize")
+end
+rounded.highlight:Hide(); rounded.threat:Hide()
+driver:OnUpdate(0.2)
+rounded.highlight:Show(); rounded.threat:Show()
+driver:OnUpdate(0.2)
+assert(hover[1]:IsShown() and glow[1]:IsShown(), "cached geometry must still reshow hover and aggro")
+for _, art in ipairs({hover, glow}) do
+    assert(not art[2]:IsShown() and not art[5]:IsShown() and not art[8]:IsShown())
+end
+rounded.visible = false; rounded:OnHide()
+rounded.health.width = 110
+rounded.visible = true; rounded:OnShow()
+driver:OnUpdate(0.016)
+assert(shape:IsShown() and shape.fillArtwork == fill and shape.hoverArtwork == hover and shape.aggroArtwork == glow
+    and #shape.textures == textureCount, "pooled nameplates must reuse rounded textures")
+assert(math.abs(hover.width - 89.1) < 0.000001 and hover[2]:IsShown())
+rounded.highlight.alpha, rounded.highlight.coords = 1, {0, 1, 0, 1}
+driver:OnUpdate(0.001)
+assert(rounded.highlight.alpha == 0 and rounded.highlight.coords[2] == 0,
+    "client hover resets must be blanked before the next HP refresh")
+rounded.health.color = {0, 1, 0}
+rounded:OnShow(); driver:OnUpdate(0.016)
+local stock = rounded.health.bars[2]
+assert(stock:IsShown() and not stock.fillArtwork and stock.fill.alpha == 0.8,
+    "friendly fallback must preserve stock fill and alpha")
+rounded.highlight:SetAlpha(0.6); rounded.highlight:SetTexCoord(0.2, 0.8, 0.3, 0.7)
+assert(rounded.highlight.alpha == 0.6 and rounded.highlight.coords[2] == 0.8,
+    "native hover hooks must release friendly plates")
 """)
 print("PASS: Lua 5.1; native level resets and empty initial text; split HP/percent, missing and unit health data, classification suppression and friendly restore; appearance, arrows, reaction, hover, aggro and lifecycle regressions.")

@@ -123,4 +123,81 @@ assert rows[8][120] == 255 and min(rows[0][120], rows[8][112]) >= 225, (
 assert 0 < rows[48][20] < rows[48][24] < rows[48][32] < rows[48][48] < 255, "The glow needs a soft alpha falloff"
 assert not any(rows[0][:96]) and not any(rows[95][:96]), "The glow must fade before the top and bottom atlas edges"
 assert all(not line[0] and not line[95] for line in rows[:96]), "The glow must fade before the side atlas edges"
-print("PASS: Lua 5.1; three addon packages, dependency declarations, shared number formatting, bundled font and atlases.")
+lua.execute(r"""
+-- Exercise real shared drawing with texture regions, without creating any game frame.
+local textureCount = 0
+local owner = {}
+function owner:CreateTexture(_, layer)
+    textureCount = textureCount + 1
+    local region = {layer = layer}
+    function region:SetTexture(value) self.texture = value end
+    function region:SetTexCoord(...) self.coords = {...} end
+    function region:SetVertexColor(...) self.color = {...} end
+    function region:ClearAllPoints() self.point = nil end
+    function region:SetPoint(...) self.point = {...} end
+    function region:SetWidth(value) assert(value > 0); self.width = value end
+    function region:SetHeight(value) assert(value > 0); self.height = value end
+    function region:Show() self.shown = true end
+    function region:Hide() self.shown = false end
+    return region
+end
+local artwork = OwlStyle.CreateBarArtwork(owner, "ARTWORK")
+for _, example in ipairs({{8,2,1}, {10,2,1}, {14,3,2}, {18,3,2}, {30,4,3}, {64,6,5}}) do
+    local outer, inner = OwlStyle.GetBarRadii(example[1])
+    assert(outer == example[2] and inner == example[3], "rounding must grow with bar height from the eight-unit plate baseline")
+end
+for _, height in ipairs({.5, 1, 2, 4}) do
+    local outer, inner = OwlStyle.GetBarRadii(height)
+    assert(outer <= height / 2 and inner >= 0 and inner <= outer)
+end
+assert(#artwork == 9 and textureCount == 9)
+assert(artwork[1].coords[1] == 112/128 and artwork[1].coords[3] == 0)
+OwlStyle.TintBarArtwork(artwork, .7, .4, .2, 0)
+for _, patch in ipairs(artwork) do assert(patch.color[4] == 0) end
+local function check(x, y, width, height, radius)
+    OwlStyle.LayoutBarArtwork(artwork, owner, x, y, width, height, radius)
+    local area = 0
+    for _, patch in ipairs(artwork) do
+        assert(patch.shown == patch.barVisible, "visibility metadata must preserve zero-size patches across group toggles")
+        if patch.shown then
+            local point, parent, relative, left, top = unpack(patch.point)
+            assert(point == "TOPLEFT" and parent == owner and relative == "TOPLEFT")
+            assert(left >= x and top <= y and left + patch.width <= x + width + 1e-8
+                and top - patch.height >= y - height - 1e-8, "caps cannot extend beyond the bar")
+            area = area + patch.width * patch.height
+        end
+    end
+    local expected = width > 0 and height > 0 and width * height or 0
+    assert(math.abs(area - expected) < 1e-8, "patches must cover the rectangle without gaps or overlap")
+end
+for _, size in ipairs({{280,30}, {140,18}, {280,8}, {89.1,8}, {89.1,14}, {1,1}, {.25,8}, {0,8}, {8,0}}) do
+    check(0, 0, size[1], size[2], OwlStyle.GetBarRadii(size[2]))
+end
+check(0, 0, 100, 8, 2)
+check(3, -4, 100, 14, 2)
+assert(artwork[1].point[4] == 3 and artwork[1].point[5] == -4,
+    "same-width resize and reposition must update cached geometry")
+check(3, -4, 100, 14, 1)
+assert(artwork[1].width == 1 and artwork[1].height == 1, "changing radius must invalidate geometry")
+assert(textureCount == 9, "geometry changes must reuse texture regions")
+OwlStyle.LayoutBarArtwork(artwork, owner, 0, 0, 100, 8, 2, .5)
+assert(artwork.width == 50 and artwork.fullWidth == 100,
+    "progress must clip the full rounded silhouette rather than round the shortened fill")
+assert(not artwork[3].shown and not artwork[6].shown and not artwork[9].shown,
+    "an internal progress cut must not draw the trailing rounded cap")
+assert(artwork[2].shown and artwork[2].width == 48
+    and artwork[2].coords[1] == 116/128 and artwork[2].coords[2] == 120/128,
+    "the internal edge must end in a cropped middle slice")
+OwlStyle.LayoutBarArtwork(artwork, owner, 0, 0, 100, 8, 2, 1)
+assert(artwork[3].shown and artwork[3].width == 2 and artwork[3].coords[2] == 1,
+    "full progress must restore the exact right corner without spilling outside the silhouette")
+OwlStyle.LayoutBarArtwork(artwork, owner, 0, 0, 100, 8, 2, .0001)
+assert(artwork[1].shown and math.abs(artwork[1].width - .01) < 1e-8
+    and not artwork[2].shown and not artwork[3].shown,
+    "tiny progress must crop the leading cap rather than squeeze both rounded ends")
+OwlStyle.LayoutBarArtwork(artwork, owner, 0, 0, 100, 8, 2, 0)
+for _, piece in ipairs(artwork) do assert(not piece.shown) end
+assert(OwlStyle.effects.threatHalo.iconAlpha <= .08 and OwlStyle.effects.threatHalo.textInnerAlpha <= .16
+    and OwlStyle.effects.threatHalo.textOuterAlpha <= .08, "threat halo must remain a light accent")
+""")
+print("PASS: Lua 5.1; addon packages, dependencies, shared formatting, fonts, atlases and rounded-bar drawing.")

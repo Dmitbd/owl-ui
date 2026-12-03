@@ -65,7 +65,11 @@ function methods:SetTexture(texture) self.texture = texture end
 function methods:SetTexCoord(...) self.texCoord = {...} end
 function methods:SetVertexColor(...) self.color = {...} end
 function methods:SetBlendMode(mode) self.blend = mode end
-function methods:SetStatusBarTexture(texture) self.texture = texture end
+function methods:SetStatusBarTexture(texture)
+    self.texture = texture
+    self.statusTexture = self.statusTexture or {SetAlpha = function(region, alpha) region.alpha = alpha end}
+end
+function methods:GetStatusBarTexture() return self.statusTexture end
 function methods:SetStatusBarColor(...) self.color = {...} end
 function methods:SetMinMaxValues(minimum, maximum) self.maximum = maximum end
 function methods:SetValue(value)
@@ -167,7 +171,7 @@ function UnitIsUnit(a, b)
 end
 function UnitName(unit) return units[unit].name, units[unit].realm end
 function UnitLevel(unit)
-    assert(unit ~= "targettarget" and unit ~= "pet", "the compact bars do not need unit levels")
+    assert(unit ~= "targettarget", "the target-of-target bar does not need a unit level")
     return units[unit].level or -1
 end
 function GetRaidTargetIndex(unit) return units[unit] and units[unit].raidMark end
@@ -180,6 +184,10 @@ function UnitCanAttack(_, unit) return units[unit].reaction <= 4 end
 function UnitAffectingCombat(unit)
     if unit == "player" then return combat end
     return units[unit] and units[unit].combat
+end
+function UnitThreatSituation(unit, otherUnit)
+    assert(otherUnit == nil, "frame threat feedback must not depend on the selected enemy")
+    return units[unit] and units[unit].threatStatus
 end
 function UnitIsPVPFreeForAll(unit) return units[unit] and units[unit].ffa end
 function UnitIsPVP(unit) return units[unit] and units[unit].pvp end
@@ -372,7 +380,7 @@ function playerResource()
     for _, frame in ipairs(frames) do
         if frame.kind == "Frame" and frame.parent == panel("player") then
             for _, fill in ipairs(frame.children) do
-                if fill.kind == "StatusBar" then return frame, fill, fill.regions[1] end
+                if fill.kind == "StatusBar" then return frame, fill, frame.amount end
             end
         end
     end
@@ -416,6 +424,26 @@ function check_target_resource_layout(expectedWidth, showText)
 end
 local function check_bar_patches(layer, x, y, width, height, corner, r, g, b)
     local bar = panel("target").resource
+    if layer == "ARTWORK" then
+        local art = bar.fill
+        assert(close(art.width, width) and art.fullWidth == bar:GetWidth() - 2)
+        local area = 0
+        for _, piece in ipairs(art) do
+            if piece.shown then
+                local _, parent, _, dx, dy = piece:GetPoint()
+                assert(parent == bar and dx >= x and dx + piece.width <= x + width + .0001
+                    and dy <= y and dy - piece.height >= y - height - .0001)
+                assert(piece.color[1] == r/255 and piece.color[2] == g/255 and piece.color[3] == b/255)
+                area = area + piece.width * piece.height
+            end
+        end
+        assert(close(area, width * height), "resource progress must be clipped without stretching its caps")
+        if width < art.fullWidth - corner then
+            assert(not art[3].shown and not art[6].shown and not art[9].shown,
+                "the internal resource edge must not draw a rounded trailing cap")
+        end
+        return
+    end
     local u, v = {112, 116, 124, 128}, {0, 4, 12, 16}
     local cap = math.min(corner, width / 2)
     local widths, heights = {cap, width - 2 * cap, cap}, {corner, height - 2 * corner, corner}
@@ -470,23 +498,41 @@ function check_threat(percent, r, g, b)
     assert(gauge.text:IsVisible() and gauge.text.text == percent .. "%")
     assert(gauge.text.font[1] == OwlStyle.media.healthFont
         and gauge.text.font[2] == 18 and gauge.text.font[3] == "OUTLINE")
-    assert(gauge.text.color[1] == 1 and gauge.text.color[2] == 1 and gauge.text.color[3] == 1)
+    assert(gauge.text.color[1] == r/255 and gauge.text.color[2] == g/255 and gauge.text.color[3] == b/255,
+        "both the number and percent sign must use the current threat color")
     local textPoint, textOwner, textRelative, tx, ty = gauge.text:GetPoint()
     assert(textPoint == "LEFT" and textOwner == gauge and textRelative == "LEFT" and tx == 32 and ty == 0)
     assert(close(gauge:GetWidth(), 32 + 36 * (fontWidthScale or 1)), "the row must reserve room for 100%")
     assert(gauge.glows and #gauge.glows > 0, "threat icon and number need a colored halo")
     local glowTextures = {}
     for _, glow in ipairs(gauge.glows) do
+        assert(glow.textOuter and glow.textOuter.text == gauge.text.text,
+            "threat digits need a wider outer halo beyond the dark outline")
         assert(glow.text.text == gauge.text.text and glow.text.color[1] == r/255
             and glow.text.color[2] == g/255 and glow.text.color[3] == b/255,
             "the percentage halo must use the current threat color")
         assert(glow.text.color[4] >= 0 and glow.text.color[4] <= 1
             and ((percent == 0 and glow.text.color[4] == 0) or (percent > 0 and glow.text.color[4] > 0)))
+        assert(glow.textOuter.color[1] == r/255 and glow.textOuter.color[2] == g/255
+            and glow.textOuter.color[3] == b/255 and glow.textOuter.color[4] <= glow.text.color[4])
+        local _, _, _, ix, iy = glow.text:GetPoint()
+        local _, _, _, ox, oy = glow.textOuter:GetPoint()
+        local innerDistance = math.sqrt((ix - tx)^2 + iy^2)
+        local outerDistance = math.sqrt((ox - tx)^2 + oy^2)
+        assert(innerDistance > 1 and outerDistance > innerDistance,
+            "text halo must extend past the outline with a wider outer falloff")
+        if percent > 0 then
+            assert(glow.text.color[4] > glow.face.color[4] and glow.textOuter.color[4] > 0,
+                "the text halo must remain visible outside the white outlined glyph")
+        else
+            assert(glow.textOuter.color[4] == 0)
+        end
         for _, texture in ipairs({glow.face, glow.needle}) do
             glowTextures[texture] = true
             assert(texture.blend == "ADD" and texture.color[1] == r/255
                 and texture.color[2] == g/255 and texture.color[3] == b/255
-                and texture.color[4] == glow.text.color[4], "gauge halo must match the percentage halo")
+                and texture.color[4] >= 0 and texture.color[4] <= glow.text.color[4],
+                "icon and digits must share threat color with separate halo intensity")
         end
         for i = 1, 8 do assert(glow.needle.texCoord[i] == gauge.needle.texCoord[i]) end
     end
@@ -587,6 +633,144 @@ def check_status(message, enabled):
     assert f"режим настройки {expected_mode}" in message, message
 
 
+def check_rounded_status_bars():
+    # Catches rectangular native fills, stale artwork after clearing and square combat overlays.
+    lua = new_session()
+    lua.execute(r"""
+units.target = {hp = 100, max = 100, reaction = 2, power = 100, maxPower = 100, powerToken = "MANA"}
+units.targettarget = {hp = 100, max = 100, reaction = 5}
+units.pet = {hp = 100, max = 100, reaction = 5, power = 100, maxPower = 100, powerToken = "FOCUS"}
+""")
+    finish_loading(lua)
+    lua.execute(r"""
+local function check(fill, fraction)
+    local owner = fill:GetParent()
+    local expectedRadius = ({[30] = 4, [18] = 3, [8] = 2})[owner:GetHeight()]
+    assert(expectedRadius and fill.artwork.radius == expectedRadius - 1,
+        "HP and resource corners must scale from their own full height")
+    assert(owner.regions[1].width == expectedRadius,
+        "the outer HP/resource track must use the matching adaptive corner")
+    assert(fill:GetStatusBarTexture().alpha == 0, "native rectangular progress must be invisible")
+    assert(fill.artwork and #fill.artwork == 9, "status bars need reusable alpha-shaped progress")
+    local left, right, visible = math.huge, -math.huge, 0
+    for _, patch in ipairs(fill.artwork) do
+        assert(patch.texture == OwlStyle.media.unitFrameBar and patch.layer == "ARTWORK")
+        assert(patch.color[1] == fill.color[1] and patch.color[2] == fill.color[2]
+            and patch.color[3] == fill.color[3], "painted progress must follow native colors")
+        if patch.shown then
+            local _, parent, _, x, y = patch:GetPoint()
+            assert(parent == fill and x >= 0 and y <= 0 and patch.width > 0 and patch.height > 0)
+            assert(-y + patch.height <= owner:GetHeight() - 2,
+                "progress cannot escape the inset fill bounds")
+            left, right, visible = math.min(left, x), math.max(right, x + patch.width), visible + 1
+        end
+    end
+    assert(fill.value == fraction, "native numeric progress must remain intact")
+    if fraction == 0 then
+        assert(visible == 0, "zero and invalid values must clear every fill patch")
+    else
+        assert(left == 0 and math.abs(right - (owner:GetWidth() - 2) * fraction) < .0001)
+        assert(fill.artwork[1].texCoord[1] == 112/128 and fill.artwork[1].texCoord[3] == 0,
+            "the outermost fill corner must sample the alpha corner, never a square cap")
+    end
+    if fraction == .001 then
+        assert(visible == 3 and not fill.artwork[2].shown and not fill.artwork[3].shown,
+            "subpixel fills must crop only the leading silhouette without squeezing both caps")
+    elseif fraction == .5 then
+        assert(not fill.artwork[3].shown and not fill.artwork[6].shown and not fill.artwork[9].shown,
+            "partial HP and resources must end in a straight internal cut")
+    end
+    local trackCount = 0
+    for _, patch in ipairs(owner.regions) do
+        if patch.kind == "Texture" then
+            trackCount = trackCount + 1
+            assert(patch.texture == OwlStyle.media.unitFrameBar,
+                "rounded tracks cannot have an opaque rectangular backing")
+        end
+    end
+    assert(trackCount == 9)
+end
+local frameCount = created_frame_count()
+local regionCount = #panel("player").health.regions
+combat = true
+for _, fraction in ipairs({1, .5, .001, 0}) do
+    for _, unit in ipairs({"player", "target", "pet", "targettarget"}) do
+        units[unit].hp, units[unit].max = 100 * fraction, 100
+        panel(unit).health:GetStatusBarTexture():SetAlpha(1)
+        dispatch("UNIT_HEALTH", unit)
+        check(panel(unit).health, fraction)
+    end
+    for _, unit in ipairs({"player", "pet"}) do
+        units[unit].power, units[unit].maxPower = 100 * fraction, 100
+        panel(unit).resource.fill:GetStatusBarTexture():SetAlpha(1)
+        dispatch("UNIT_MANA", unit)
+        check(panel(unit).resource.fill, fraction)
+    end
+end
+for _, unit in ipairs({"player", "target", "pet", "targettarget"}) do
+    units[unit].hp, units[unit].max = 50, 0/0
+    dispatch("UNIT_HEALTH", unit)
+    check(panel(unit).health, 0)
+end
+for _, unit in ipairs({"player", "pet"}) do
+    local priorColor = panel(unit).resource.fill.color
+    units[unit].maxPower = 0
+    dispatch("UNIT_MANA", unit)
+    check(panel(unit).resource.fill, 0)
+    local color = panel(unit).resource.fill.color
+    assert(color[1] == priorColor[1] and color[2] == priorColor[2] and color[3] == priorColor[3],
+        "clearing resource progress must retain its native power color")
+    units[unit].maxPower, units[unit].power = 100, 100
+    dispatch("UNIT_MANA", unit)
+    check(panel(unit).resource.fill, 1)
+end
+for _, unit in ipairs({"player", "pet"}) do
+    units[unit].dead = true
+    dispatch("UNIT_HEALTH", unit)
+    check(panel(unit).health, 0)
+    check(panel(unit).resource.fill, 0)
+    units[unit].dead, units[unit].hp, units[unit].max = false, 100, 100
+    dispatch("UNIT_HEALTH", unit)
+    check(panel(unit).health, 1)
+end
+units.player.threatStatus, units.pet.combat = 3, true
+dispatch("UNIT_THREAT_SITUATION_UPDATE", "player")
+dispatch("UNIT_FLAGS", "pet")
+for _, unit in ipairs({"player", "pet"}) do
+    local feedback = panel(unit).combatFeedback
+    assert(#feedback.edges == 9, "combat border must preserve rounded transparent corners")
+    for _, edge in ipairs(feedback.edges) do
+        assert(edge.texture == OwlStyle.media.unitFrameBar and edge.layer == "BORDER",
+            "combat corners cannot be covered by white rectangular strips")
+    end
+    assert(feedback.inset and #feedback.inset == 9,
+        "combat silhouette must keep empty HP dark instead of painting it with aggro color")
+    local inset = feedback.inset
+    assert(inset.width == panel(unit):GetWidth() - 2 and inset.height == panel(unit):GetHeight() - 2
+        and inset.x == 1 and inset.y == -1 and inset.radius == (unit == "player" and 3 or 2))
+    assert(feedback.edges.radius == (unit == "player" and 4 or 3),
+        "combat border must match the height-dependent HP shape")
+    for _, patch in ipairs(inset) do
+        assert(patch.layer == "ARTWORK" and patch.texture == OwlStyle.media.unitFrameBar
+            and patch.color[1] == 27/255 and patch.color[2] == 16/255 and patch.color[3] == 19/255
+            and patch.color[4] == 1, "combat feedback must leave the empty inset opaque and dark")
+    end
+    for _, fraction in ipairs({.5, 0, 1}) do
+        units[unit].hp = fraction * 100
+        dispatch("UNIT_HEALTH", unit)
+        check(panel(unit).health, fraction)
+        assert(feedback:IsVisible() and inset[5]:IsVisible() and inset[5].color[1] == 27/255,
+            "zero and partial HP during combat must keep the entire unfilled center dark")
+    end
+end
+assert(created_frame_count() == frameCount and #panel("player").health.regions == regionCount,
+    "all progress and combat updates must reuse artwork without modifying protected buttons")
+""")
+
+
+check_rounded_status_bars()
+
+
 lua = new_session()
 finish_loading(lua)
 lua.execute(r"""
@@ -602,7 +786,7 @@ assert(reference == frame and anchor == "TOPLEFT" and offsetX == 1 and offsetY =
 local _, reference, anchor, offsetX, offsetY = fill:GetPoint(2)
 assert(reference == frame and anchor == "BOTTOMRIGHT" and offsetX == -1 and offsetY == 1)
 local track = frame.regions[1]
-assert(track.texture == OwlStyle.media.white and track.allPoints == frame
+assert(track.texture == OwlStyle.media.unitFrameBar and track:GetParent() == frame
     and track.color[1] == 27/255 and track.color[2] == 16/255 and track.color[3] == 19/255)
 assert(label.font[1] == OwlStyle.media.healthFont and label.font[2] == 20 and label.font[3] == "OUTLINE")
 point, parent, relative = label:GetPoint()
@@ -731,7 +915,7 @@ for index, button in ipairs({player, target}) do
         "right click must delegate to the stock unit button")
     assert(button.clicks[1] == "LeftButtonUp" and button.clicks[2] == "RightButtonUp")
     local track = button.regions[1]
-    assert(track.allPoints == button and track.texture == OwlStyle.media.white)
+    assert(track:GetParent() == button and track.texture == OwlStyle.media.unitFrameBar)
     for channel = 1, 3 do
         assert(track.color[channel] == OwlStyle.colors.track[channel])
     end
@@ -1007,6 +1191,9 @@ for _, invalid in ipairs({-1, math.huge, 0/0, "84"}) do
     units.target.threat.scaled = invalid
     dispatch("UNIT_THREAT_LIST_UPDATE", "target")
     assert(not threat:IsVisible() and not threat.text:IsVisible() and threat.text.text == "")
+    for _, glow in ipairs(threat.glows) do
+        assert(glow.text.text == "" and glow.textOuter.text == "", "unknown threat must clear both text halos")
+    end
 end
 units.target.threat.scaled = 100
 dispatch("UNIT_THREAT_LIST_UPDATE", "target")
@@ -1876,18 +2063,20 @@ def check_main_raid_marks():
     finish_loading(lua)
     lua.execute(r"""
 local player, target = panel("player"), panel("target")
-local playerMark, targetMark = indicator("player", 67, -11), indicator("target", 189, -11)
+local playerMark, targetMark = player.raidMark, target.raidMark
 assert(playerMark and targetMark, "main panels need raid marks in their selected slots")
-local _, _, _, px, py = playerMark:GetPoint()
-local _, _, _, tx, ty = targetMark:GetPoint()
-assert(px + playerMark.width == player.width - tx and py == ty,
-    "the player raid mark must mirror the target mark horizontally and keep the same height")
+local point, parent, relative, px, py = playerMark:GetPoint()
+local targetPoint, targetParent, targetRelative, tx, ty = targetMark:GetPoint()
+assert(point == "CENTER" and parent == player and relative == "BOTTOM"
+    and targetPoint == "CENTER" and targetParent == target and targetRelative == "BOTTOM"
+    and px == -61 and tx == 61 and py == 0 and ty == 0,
+    "main raid marks must mirror each other with their exact centers on the bottom HP edge")
 local atlas = "Interface\\TargetingFrame\\UI-RaidTargetingIcons"
 local _, resourceFill = playerResource()
 for _, entry in ipairs({{playerMark, player, resourceFill}, {targetMark, target, target.level:GetParent()}}) do
     local mark, button, top = unpack(entry)
     local layer = mark:GetParent()
-    assert(mark.texture == atlas and mark.layer == "OVERLAY" and mark.width == 24 and mark.height == 24)
+    assert(mark.texture == atlas and mark.layer == "OVERLAY" and mark.width == 28 and mark.height == 28)
     assert(layer:GetParent() == button and not layer.mouse and layer:GetFrameLevel() > top:GetFrameLevel())
     assert(not mark.shown)
 end
@@ -2092,6 +2281,155 @@ assert(not icon.shown, "a new check must not reuse a deselected member's previou
 """)
 
 
+def check_combat_frame_feedback():
+    lua = new_session()
+    lua.execute(r"""
+units.pet = {guid = "pet", hp = 750, max = 1000, reaction = 5, combat = false, attacking = true}
+""")
+    finish_loading(lua)
+    lua.execute(r"""
+local player, pet = panel("player"), panel("pet")
+assert(player.combatFeedback and pet.combatFeedback, "player and pet need independent HP combat feedback")
+assert(not panel("target").combatFeedback and not panel("targettarget").combatFeedback)
+local playerGlow, petGlow = player.combatFeedback, pet.combatFeedback
+assert(not playerGlow:IsVisible() and not petGlow:IsVisible())
+assert(pet.attackIcon:IsVisible(), "the attack-mode icon stays independent of combat and aggro")
+local count = created_frame_count()
+local playerRegions, petRegions = #playerGlow.regions, #petGlow.regions
+local function check(button, r, g, b, intensity)
+    local feedback = button.combatFeedback
+    assert(feedback:IsVisible() and not feedback.mouse and feedback:GetParent() == button)
+    assert(feedback:GetFrameLevel() < button.health:GetFrameLevel(), "feedback cannot cover the HP fill or labels")
+    for _, edge in ipairs(feedback.edges) do
+        assert(edge.color[1] == r/255 and edge.color[2] == g/255 and edge.color[3] == b/255)
+    end
+    for _, patch in ipairs(feedback.glow) do
+        assert(patch.texture == OwlStyle.media.unitFrameBar and patch.blend == "ADD"
+            and patch.color[1] == r/255 and patch.color[2] == g/255 and patch.color[3] == b/255)
+        assert(patch.color[4] > 0 and patch.color[4] <= 1)
+        if intensity then assert(patch.color[4] > intensity, "aggro feedback must be stronger than ordinary combat") end
+    end
+    return feedback.glow[1].color[4]
+end
+combat = true
+dispatch("PLAYER_REGEN_DISABLED")
+local combatIntensity = check(player, 217, 196, 92)
+assert(not petGlow:IsVisible(), "pet attack mode alone must not trigger the combat halo")
+units.player.threatStatus = 1
+dispatch("UNIT_THREAT_SITUATION_UPDATE", "player")
+check(player, 181, 110, 69, combatIntensity)
+for _, status in ipairs({2, 3}) do
+    units.player.threatStatus = status
+    dispatch("UNIT_THREAT_SITUATION_UPDATE", "player")
+    check(player, 199, 64, 64, combatIntensity)
+end
+assert(not units.target, "the combat/aggro signal must work without any target")
+units.pet.combat, units.pet.threatStatus = true, 0
+dispatch("UNIT_FLAGS", "pet")
+check(pet, 217, 196, 92)
+units.pet.threatStatus = 1
+dispatch("UNIT_THREAT_SITUATION_UPDATE", "pet")
+check(pet, 181, 110, 69)
+units.pet.threatStatus = 2
+dispatch("UNIT_THREAT_LIST_UPDATE", "pet")
+check(pet, 199, 64, 64, combatIntensity)
+units.player.threatStatus, units.pet.threatStatus = nil, nil
+advance_time(.3)
+check(player, 217, 196, 92)
+check(pet, 217, 196, 92)
+units.pet.combat = false
+advance_time(.3)
+assert(not petGlow:IsVisible() and pet.attackIcon:IsVisible(), "stopping pet combat must clear only its halo")
+units.player.dead = true
+dispatch("UNIT_HEALTH", "player")
+assert(not playerGlow:IsVisible(), "death must clear the halo even while the combat flag lingers")
+units.player.dead = false
+dispatch("UNIT_HEALTH", "player")
+check(player, 217, 196, 92)
+units.player.offline, units.pet.offline = true, true
+advance_time(.3)
+assert(not playerGlow:IsVisible() and not petGlow:IsVisible(), "offline units cannot retain combat feedback")
+units.player.offline, units.pet.offline = false, false
+units.pet.combat, units.pet.threatStatus = true, 3
+advance_time(.3)
+check(pet, 199, 64, 64)
+units.pet = nil
+advance_time(.3)
+assert(not petGlow.shown, "a dismissed pet must clear its stored feedback")
+units.pet = {guid = "replacement", hp = 750, max = 1000, reaction = 5, attacking = true}
+advance_time(.3)
+assert(not petGlow:IsVisible(), "a new pet cannot inherit the previous pet's aggro")
+combat = false
+dispatch("PLAYER_REGEN_ENABLED")
+assert(not playerGlow:IsVisible() and not petGlow:IsVisible())
+run_slash("config on")
+check(player, 217, 196, 92)
+check(pet, 199, 64, 64)
+dispatch("UNIT_THREAT_SITUATION_UPDATE", "player")
+advance_time(.6)
+check(player, 217, 196, 92)
+run_slash("config off")
+assert(not playerGlow:IsVisible() and not petGlow:IsVisible(), "leaving preview must restore real feedback")
+combat, units.pet.combat, units.pet.threatStatus = true, true, 3
+dispatch("UNIT_COMBAT", "pet")
+check(pet, 199, 64, 64)
+dispatch("PLAYER_LEAVING_WORLD")
+assert(not playerGlow:IsVisible() and not petGlow:IsVisible(), "world transitions clear both halos")
+assert(created_frame_count() == count and #playerGlow.regions == playerRegions and #petGlow.regions == petRegions,
+    "all state changes must reuse the initial feedback artwork")
+""")
+
+
+def check_pet_level():
+    lua = new_session()
+    lua.execute('units.pet = {guid="pet", name="Рысь", hp=100, max=100, reaction=5, level=80}')
+    finish_loading(lua)
+    lua.execute(r"""
+local pet = panel("pet")
+assert(pet.level and pet.level.text == "lv 80", "a readable pet level must appear at first show")
+local point, parent, relative, x, y = pet.level:GetPoint()
+assert(point == "RIGHT" and parent == pet and relative == "BOTTOMRIGHT" and x == -4 and y == 0,
+    "pet level belongs on the lower HP edge with a right inset")
+assert(pet.level.font[2] == 12 and pet.level.font[3] == "OUTLINE")
+assert(pet:GetWidth() - 4 - pet.level:GetStringWidth() > pet.resource:GetWidth(),
+    "pet level must fit in the free space right of its resource bar")
+local frameCount = created_frame_count()
+combat = true
+units.pet.level = 79
+dispatch("UNIT_LEVEL", "pet")
+assert(pet.level.text == "lv 79", "pet level events must update safely in combat")
+units.target = units.pet
+dispatch("PLAYER_TARGET_CHANGED")
+units.pet.level = 80
+dispatch("UNIT_LEVEL", "pet")
+assert(pet.level.text == "lv 80" and panel("target").level.text:match("80|r$"),
+    "a selected pet must update both pet and target level labels")
+units.pet.level = 79
+dispatch("UNIT_LEVEL", "target")
+assert(pet.level.text == "lv 79" and panel("target").level.text:match("79|r$"),
+    "a target-alias level event must update both views of the same pet")
+units.target = nil
+dispatch("PLAYER_TARGET_CHANGED")
+for _, level in ipairs({-1, 0, math.huge, 0/0}) do
+    units.pet.level = level
+    dispatch("UNIT_LEVEL", "pet")
+    assert(pet.level.text == "", "unreadable pet levels must remain hidden")
+end
+units.pet.level = 78
+dispatch("UNIT_LEVEL", "pet")
+assert(pet.level.text == "lv 78")
+combat = false
+run_slash("config on")
+assert(pet.level.text == "lv 80", "preview needs the same pet level renderer")
+run_slash("config off")
+assert(pet.level.text == "lv 78")
+units.pet = nil
+advance_time(.3)
+assert(pet.level.text == "", "dismissal cannot leave the old pet level")
+assert(created_frame_count() == frameCount)
+""")
+
+
 def check_ready_check_after_roster_load():
     for event in ("PARTY_MEMBERS_CHANGED", "RAID_ROSTER_UPDATE", "READY_CHECK_CONFIRM"):
         lua = new_session()
@@ -2270,5 +2608,7 @@ check_player_pvp()
 check_ready_check()
 check_ready_check_deselected_before_finish()
 check_ready_check_after_roster_load()
+check_combat_frame_feedback()
+check_pet_level()
 check_pet_status_and_indicator_preview()
 print("PASS: Lua 5.1; OwlUnitFrames HP, resources, names, threat gauge, ready checks, PvP, raid marks, pet statuses, secure visibility and preview.")
