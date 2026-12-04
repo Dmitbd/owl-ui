@@ -34,6 +34,10 @@ function methods:SetWidth(width) protected(self); self.width = width end
 function methods:SetHeight(height) protected(self); self.height = height end
 function methods:GetWidth() return self.width end
 function methods:GetHeight() return self.height end
+function methods:SetScale(scale) self.scale = scale end
+function methods:GetEffectiveScale()
+    return (self.scale or 1) * (self.parent and self.parent:GetEffectiveScale() or 1)
+end
 function methods:SetFrameLevel(level) protected(self); self.frameLevel = level end
 function methods:GetFrameLevel() return self.frameLevel end
 function methods:SetPoint(...) protected(self); self.points[#self.points+1] = {...} end
@@ -47,6 +51,7 @@ function methods:SetAllPoints(relative) self.allPoints = relative end
 function methods:IsVisible()
     return self.shown and (not self.parent or self.parent:IsVisible())
 end
+function methods:IsShown() return self.shown end
 local function notifyVisibility(frame, visible)
     local handler = visible and frame.OnShow or (not visible and frame.OnHide)
     if handler then handler(frame) end
@@ -119,7 +124,17 @@ function CreateFrame(kind, name, parent, template)
 end
 
 UIParent = object("Frame")
+UIParent.width = 1200
 UIParent.height = 800
+cursorX, cursorY = 300, 500
+function GetCursorPosition() return cursorX, cursorY end
+function hooksecurefunc(name, hook)
+    local original = assert(_G[name])
+    _G[name] = function(...)
+        original(...)
+        hook(...)
+    end
+end
 PlayerFrame = object("Button", UIParent, "SecureUnitButtonTemplate")
 TargetFrame = object("Button", UIParent, "SecureUnitButtonTemplate")
 PetFrame = object("Button", PlayerFrame, "SecureUnitButtonTemplate")
@@ -280,14 +295,20 @@ PlayerFrameDropDown.initialize = function(menu)
     else UnitPopup_ShowMenu(menu, "SELF", "player") end
 end
 
-DropDownList1 = object("Button", UIParent)
+DropDownList1 = object("Button")
+DropDownList1.width, DropDownList1.height = 180, 240
 DropDownList1:Hide()
 UnitPopupFrames = {"PlayerFrameDropDown", "TargetFrameDropDown"}
 local actionDistance = {TRADE = 2, INSPECT = 1}
-function ToggleDropDownMenu(_, _, menu, anchor)
+function ToggleDropDownMenu(level, _, menu, anchor, x, y)
+    if level and level ~= 1 then submenuAnchor = anchor; return end
+    if DropDownList1:IsVisible() and UIDROPDOWNMENU_OPEN_MENU == menu then DropDownList1:Hide(); return end
     UIDROPDOWNMENU_OPEN_MENU = menu
     menu.initialize(menu)
     DropDownList1.anchor = anchor
+    DropDownList1:SetScale(menuScale or 1)
+    DropDownList1:ClearAllPoints()
+    DropDownList1:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", x or 0, y or 0)
     DropDownList1.enabled = {TRADE = true, INSPECT = true}
     DropDownList1:Show()
 end
@@ -299,6 +320,7 @@ SecureUnitButton_OnLoad(TargetFrame, "target", function()
     ToggleDropDownMenu(1, nil, TargetFrameDropDown, "TargetFrame", 120, 10)
 end)
 local petMenu = object("Frame", PetFrame, "UIDropDownMenuTemplate")
+PetFrameDropDown = petMenu
 petMenu.initialize = function(menu)
     if PetFrame.unit == "player" then UnitPopup_ShowMenu(menu, "SELF", "player")
     else UnitPopup_ShowMenu(menu, "PET", "pet") end
@@ -308,6 +330,8 @@ SecureUnitButton_OnLoad(PetFrame, "pet", function()
     ToggleDropDownMenu(1, nil, petMenu, "PetFrame", 44, 8)
 end)
 function methods:Click(button)
+    if self.PreClick then self:PreClick(button) end
+    local function performClick()
     if button == "LeftButton" then
         local unit = self:GetAttribute("unit")
         if self:GetAttribute("*type1") == "target" and UnitExists(unit) then selectedUnit = units[unit] end
@@ -322,6 +346,9 @@ function methods:Click(button)
     elseif action == "menu" and self.menu then
         self:menu(self:GetAttribute("unit"), button)
     end
+    end
+    performClick()
+    if self.PostClick then self:PostClick(button) end
 end
 function rightClick(frame)
     assert(frame:IsVisible() and frame.mouse, "a hardware click requires a visible, mouse-enabled frame")
@@ -1497,6 +1524,7 @@ assert(target:IsVisible() and not player.mouse, "leaving the vehicle must preser
 combat = false
 dispatch("PLAYER_REGEN_ENABLED")
 assert(player:IsVisible() and player.mouse and not target:IsVisible())
+DropDownList1:Hide()
 rightClick(player)
 assert(openMenuUnit == "player")
 """)
@@ -1898,6 +1926,7 @@ assert(GameTooltip:IsOwned(pet) and GameTooltip.unit == "pet")
 setVehicleUI(true)
 assert(not pet:IsVisible() and not player:IsVisible() and PetFrame:IsVisible() and PetFrame.unit == "player")
 assert(not GameTooltip:IsOwned(pet))
+DropDownList1:Hide()
 rightClick(PetFrame)
 assert(openMenuUnit == "player")
 units.pet.hp = 1000
@@ -1932,6 +1961,7 @@ combat = false
 dispatch("PLAYER_REGEN_ENABLED")
 assert(pet:IsVisible() and pet.mouse and name.text == "Охотник" and health.value == .5
     and not mark.shown and not resource.shown)
+DropDownList1:Hide()
 rightClick(pet)
 assert(openMenuUnit == "pet")
 units.pet = nil
@@ -2380,6 +2410,77 @@ assert(created_frame_count() == count and #playerGlow.regions == playerRegions a
 """)
 
 
+def check_cursor_unit_menus():
+    lua = new_session()
+    lua.execute(r"""
+units.target = {hp=100, max=100, reaction=5, class="MAGE", level=80, range={[1]=true,[2]=true}}
+units.pet = {hp=100, max=100, reaction=5, level=80}
+""")
+    finish_loading(lua)
+    lua.execute(r"""
+local nativeCallbacks = {PlayerFrame.menu, TargetFrame.menu, PetFrame.menu}
+local function checkAt(unit, x, y)
+    DropDownList1:Hide()
+    cursorX, cursorY = x, y
+    rightClick(panel(unit))
+    assert(openMenuUnit == unit and DropDownList1:IsVisible())
+    local point, parent, relative, left, top = DropDownList1:GetPoint()
+    assert(point == "TOPLEFT" and parent == nil and relative == "BOTTOMLEFT"
+        and left == x + 8 and top == y - 8,
+        unit .. " menu must open at the hardware click rather than the old Blizzard frame")
+end
+for _, unit in ipairs({"player", "target", "pet"}) do checkAt(unit, 300, 500) end
+assert(PlayerFrame.menu == nativeCallbacks[1] and TargetFrame.menu == nativeCallbacks[2] and PetFrame.menu == nativeCallbacks[3],
+    "cursor placement must not replace the native menu callbacks")
+rightClick(panel("pet"))
+assert(not DropDownList1:IsVisible(), "the next right click must keep the stock toggle-to-close behavior")
+combat = true
+for _, unit in ipairs({"player", "target", "pet"}) do checkAt(unit, 400, 600) end
+checkAt("target", 400, 600)
+cursorX, cursorY = 100, 100
+advance_time(.2)
+assert(select(4, DropDownList1:GetPoint()) == 408, "an open menu must not follow the cursor")
+DropDownList1:Hide()
+cursorX, cursorY = 1190, 10
+rightClick(panel("target"))
+local _, _, _, x, y = DropDownList1:GetPoint()
+assert(x == 1002 and y == 258, "near screen edges the popup must open to the left and above")
+assert(x >= 4 and x + DropDownList1:GetWidth() <= UIParent:GetWidth() - 4
+    and y <= UIParent:GetHeight() - 4 and y - DropDownList1:GetHeight() >= 4)
+DropDownList1:Hide()
+UIParent:SetScale(.8)
+menuScale = .5
+cursorX, cursorY = 300, 300
+rightClick(panel("target"))
+assert(select(4, DropDownList1:GetPoint()) == 608 and select(5, DropDownList1:GetPoint()) == 592,
+    "cursor coordinates must use the popup's effective scale")
+DropDownList1:Hide()
+spellTargeting = true
+rightClick(panel("target"))
+assert(not spellTargeting and not DropDownList1:IsVisible())
+TargetFrame:Click("RightButton")
+assert(select(2, DropDownList1:GetPoint()) == "TargetFrame",
+    "spell cancellation must not leave a cursor context on a later stock-frame click")
+DropDownList1:Hide()
+ToggleDropDownMenu(1, nil, PlayerFrameDropDown, "OtherAnchor", 12, 34)
+assert(select(2, DropDownList1:GetPoint()) == "OtherAnchor", "unrelated dropdown calls must keep their anchor")
+ToggleDropDownMenu(2, nil, PlayerFrameDropDown, "SubmenuAnchor", 1, 2)
+assert(submenuAnchor == "SubmenuAnchor" and select(2, DropDownList1:GetPoint()) == "OtherAnchor")
+panel("player"):PreClick("RightButton")
+ToggleDropDownMenu(2, nil, PlayerFrameDropDown, "NestedAnchor", 1, 2)
+assert(select(2, DropDownList1:GetPoint()) == "OtherAnchor", "even an active click context must not move a submenu")
+panel("player"):PostClick("RightButton")
+DropDownList1:Hide()
+local priorTarget = units.target
+units.target = nil
+panel("target"):Click("RightButton")
+units.target = priorTarget
+TargetFrame:Click("RightButton")
+assert(select(2, DropDownList1:GetPoint()) == "TargetFrame",
+    "a disappearing unit must not leave a cursor context on a later native menu")
+""")
+
+
 def check_pet_level():
     lua = new_session()
     lua.execute('units.pet = {guid="pet", name="Рысь", hp=100, max=100, reaction=5, level=80}')
@@ -2609,6 +2710,7 @@ check_ready_check()
 check_ready_check_deselected_before_finish()
 check_ready_check_after_roster_load()
 check_combat_frame_feedback()
+check_cursor_unit_menus()
 check_pet_level()
 check_pet_status_and_indicator_preview()
 print("PASS: Lua 5.1; OwlUnitFrames HP, resources, names, threat gauge, ready checks, PvP, raid marks, pet statuses, secure visibility and preview.")

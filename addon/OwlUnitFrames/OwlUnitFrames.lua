@@ -25,6 +25,9 @@ local targetOfTargetElapsed = 0
 local unitStatusElapsed = 0
 local readyCheckActive, readyCheckExpires, readyCheckRecovery
 local playerReady, targetReady, readyTargetGUID
+local cursorMenuContext, cursorMenuHooked
+local cursorMenuNames = {player = "PlayerFrameDropDown", target = "TargetFrameDropDown", pet = "PetFrameDropDown"}
+local cursorMenuGap, cursorMenuScreenInset = 8, 4
 
 local function makeLabel(owner, fontSize)
     local label = owner:CreateFontString(nil, "OVERLAY")
@@ -296,6 +299,30 @@ local function makeStatusBar(owner)
     return fill
 end
 
+local function positionCursorUnitMenu(level, _, dropdown)
+    local context, list = cursorMenuContext, DropDownList1
+    if not context or (level and level ~= 1) or dropdown ~= context.menu
+        or UIDROPDOWNMENU_OPEN_MENU ~= dropdown or not list or not list:IsShown() then return end
+    cursorMenuContext = nil
+    -- Keep initialization, actions and secure native clicks intact; move only the visible popup.
+    local scale, parentScale = list:GetEffectiveScale(), UIParent:GetEffectiveScale()
+    if scale <= 0 or parentScale <= 0 then return end
+    local screenWidth = UIParent:GetWidth() * parentScale / scale
+    local screenHeight = UIParent:GetHeight() * parentScale / scale
+    local width, height = list:GetWidth(), list:GetHeight()
+    local x, y = context.x / scale + cursorMenuGap, context.y / scale - cursorMenuGap
+    if x + width > screenWidth - cursorMenuScreenInset then
+        x = context.x / scale - cursorMenuGap - width
+    end
+    if y - height < cursorMenuScreenInset then
+        y = context.y / scale + cursorMenuGap + height
+    end
+    x = math.max(cursorMenuScreenInset, math.min(x, screenWidth - width - cursorMenuScreenInset))
+    y = math.min(screenHeight - cursorMenuScreenInset, math.max(y, height + cursorMenuScreenInset))
+    list:ClearAllPoints()
+    list:SetPoint("TOPLEFT", nil, "BOTTOMLEFT", x, y)
+end
+
 local function makeUnitButton(unit, parent, nativeButton)
     local button = CreateFrame("Button", nil, parent, "SecureUnitButtonTemplate")
     button.unit = unit
@@ -305,6 +332,20 @@ local function makeUnitButton(unit, parent, nativeButton)
         button:SetAttribute("*type2", "click")
         button:SetAttribute("*clickbutton2", nativeButton)
         button:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+        if not cursorMenuHooked then
+            hooksecurefunc("ToggleDropDownMenu", positionCursorUnitMenu)
+            cursorMenuHooked = true
+        end
+        button:HookScript("PreClick", function(_, mouseButton)
+            cursorMenuContext = nil
+            local menuName = cursorMenuNames[unit]
+            local menu = menuName and _G[menuName]
+            if mouseButton == "RightButton" and enteredWorld and not preview and menu then
+                local x, y = GetCursorPosition()
+                cursorMenuContext = {menu = menu, x = x, y = y}
+            end
+        end)
+        button:HookScript("PostClick", function() cursorMenuContext = nil end)
     else
         button:RegisterForClicks("LeftButtonUp")
     end
