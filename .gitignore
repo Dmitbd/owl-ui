@@ -1,4 +1,4 @@
-# Only addon code, bundled resources, tests, accepted style and project entry point
+# Only addon code, bundled resources, tests, accepted project docs and entry point
 /*
 !/.gitignore
 !/.gitattributes
@@ -21,6 +21,7 @@
 !/addon/OwlStyle/Media/Textures/UnitFrameBar.tga
 /docs/*
 !/docs/style-guide.md
+!/docs/technical-debt.md
 /tests/*
 !/tests/*.py
 !/tests/requirements.txt
