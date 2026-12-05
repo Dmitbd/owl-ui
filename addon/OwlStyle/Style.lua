@@ -65,6 +65,8 @@ colors.difficulty = {
     verydifficult = colors.cast,
     impossible = colors.reaction.hostile,
 }
+colors.swing = colors.difficulty.trivial
+colors.tapped = colors.difficulty.trivial
 colors.threat = {
     [0] = colors.track,
     [1] = colors.difficulty.difficult,
@@ -78,6 +80,11 @@ colors.resource = {
     FOCUS = colors.cast,
     RUNIC_POWER = colors.class.MAGE,
 }
+colors.playerCast = {
+    cast = colors.cast, channel = colors.resource.MANA,
+    complete = colors.reaction.friendly, failed = colors.reaction.hostile,
+    latency = colors.reaction.hostile,
+}
 colors.threatGauge = {
     [0] = colors.difficulty.trivial,
     [1] = colors.threat[1],
@@ -88,6 +95,24 @@ colors.frameCombat = {
     combat = colors.reaction.neutral,
     warning = colors.cast,
     aggro = colors.reaction.hostile,
+}
+
+-- Appearance only; class aura data and lifecycle belong to OwlUnitFrames.
+colors.procGlow = {1, 209/255, 92/255} -- #FFD15C: class procs, active gear and gear readiness
+OwlStyle.playerProcs = {
+    importantSize=40, normalSize=30, gap=4, offset=16, equipmentGap=16,
+    timeFontSize=12, countFontSize=9, glowExtent=6, glowAlpha=0.55,
+}
+
+OwlStyle.targetAuras = {buffOffset=26}
+
+OwlStyle.actionBars = {buttonSize=35, gap=4, resourceOffset=16, blockOffset=16}
+OwlStyle.bottomInterface = {menuGap=4, menuWidth=28, menuHeight=58, formSize=30}
+OwlStyle.bindingUI = {width=540, height=128, top=40, inset=16, buttonWidth=160, buttonHeight=24}
+OwlStyle.equipmentUI = {
+    width=389, inset=16, inputWidth=349, controlHeight=24, rows=3, rowHeight=88, iconSize=30,
+    itemY=132, auraY=228, submitY=300, statusY=332, listY=404,
+    loadingHeight=6, loadingSegment=48,
 }
 
 OwlStyle.effects = {
@@ -156,12 +181,16 @@ function OwlStyle.CreateBarArtwork(owner, layer, shape)
     return textures
 end
 
-function OwlStyle.LayoutBarArtwork(textures, owner, x, y, width, height, radius, fraction)
+function OwlStyle.LayoutBarArtwork(textures, owner, x, y, width, height, radius, fraction, startFraction)
     local progress = fraction == nil and 1 or math.max(0, math.min(1, fraction))
+    local from = math.max(0, math.min(progress, startFraction or 0))
+    local clippedStart = math.max(0, width) * from
     local clippedWidth = math.max(0, width) * progress
     if textures.owner == owner and textures.fullWidth == width and textures.height == height and textures.x == x
-        and textures.y == y and textures.radius == radius and textures.fraction == progress then return end
+        and textures.y == y and textures.radius == radius and textures.fraction == progress
+        and textures.startFraction == from then return end
     textures.width, textures.fullWidth, textures.fraction = clippedWidth, width, progress
+    textures.startFraction = from
     textures.height, textures.x, textures.y, textures.radius = height, x, y, radius
     textures.owner = owner
     local capX, capY = math.min(radius, math.max(0, width) / 2), math.min(radius, math.max(0, height) / 2)
@@ -171,16 +200,19 @@ function OwlStyle.LayoutBarArtwork(textures, owner, x, y, width, height, radius,
         local left = x
         for column = 1, 3 do
             local texture = textures[(row - 1) * 3 + column]
-            local shownWidth = math.min(widths[column], math.max(0, clippedWidth - (left - x)))
+            local shownLeft = math.max(left - x, clippedStart)
+            local shownRight = math.min(left - x + widths[column], clippedWidth)
+            local shownWidth = math.max(0, shownRight - shownLeft)
             texture.barVisible = width > 0 and height > 0 and shownWidth > 0 and heights[row] > 0
             if not texture.barVisible then
                 texture:Hide()
             else
                 texture:ClearAllPoints()
-                texture:SetPoint("TOPLEFT", owner, "TOPLEFT", left, top)
+                texture:SetPoint("TOPLEFT", owner, "TOPLEFT", x + shownLeft, top)
                 local coordinates = textures.coordinates
                 local u1, u2 = coordinates.u[column], coordinates.u[column + 1]
-                texture:SetTexCoord(u1, u1 + (u2 - u1) * shownWidth / widths[column],
+                local offset = (shownLeft - (left - x)) / widths[column]
+                texture:SetTexCoord(u1 + (u2 - u1) * offset, u1 + (u2 - u1) * (offset + shownWidth / widths[column]),
                     coordinates.v[row], coordinates.v[row + 1])
                 texture:SetWidth(shownWidth)
                 texture:SetHeight(heights[row])

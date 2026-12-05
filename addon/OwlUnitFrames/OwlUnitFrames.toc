@@ -1,6 +1,6 @@
 ## Interface: 30300
 ## Title: OwlUnitFrames
-## Notes: Player and target health, target threat and player indicators for WoW 3.3.5a.
+## Notes: Unit frames, casts, auras, equipment cooldowns, native action panels and settings for WoW 3.3.5a.
 ## Version: 0.1.0
 ## Dependencies: OwlStyle
 ## SavedVariables: OwlUnitFramesDB

@@ -10,12 +10,14 @@ def new_session():
 local frames, watches, visibilityDrivers = {}, {}, {}
 local methods = {}
 local function protected(frame)
-    if frame.template == "SecureUnitButtonTemplate" or visibilityDrivers[frame] then
-        assert(not combat, "addon modified a protected frame during combat")
+    if frame.template == "SecureUnitButtonTemplate" or frame.template == "SecureHandlerBaseTemplate"
+            or frame.nativeAction or visibilityDrivers[frame] then
+        assert(not combat or secureExecution, "addon modified a protected frame during combat")
     end
 end
 function methods:RegisterEvent(event) self.events[event] = true end
 function methods:UnregisterEvent(event) self.events[event] = nil end
+function methods:UnregisterAllEvents() self.events = {} end
 function methods:SetScript(script, handler) self[script] = handler end
 function methods:HookScript(script, handler)
     local original = self[script]
@@ -24,19 +26,57 @@ function methods:HookScript(script, handler)
         handler(...)
     end
 end
+function methods:WrapScript(frame, script, body)
+    assert(not combat and self.template=="SecureHandlerBaseTemplate")
+    assert(script=="OnShow" or script=="OnHide")
+    local original, header = frame[script], self
+    local snippet = assert(loadstring(body))
+    setfenv(snippet, {owner=header, self=frame})
+    frame[script] = function(...)
+        -- Wrath GetFrameHandle(frame,true) rejects merely implicit protection.
+        if frame.template=="SecureHandlerBaseTemplate" or frame.nativeAction then
+            local previous = secureExecution
+            secureExecution = true
+            snippet()
+            secureExecution = previous
+        end
+        if original then original(...) end
+    end
+end
 function methods:SetAttribute(key, value) protected(self); self.attrs[key] = value end
 function methods:GetAttribute(key) return self.attrs[key] end
 function methods:EnableMouse(enabled) protected(self); self.mouse = enabled end
+function methods:EnableKeyboard(enabled) self.keyboard = enabled end
+function methods:EnableMouseWheel(enabled) self.mouseWheel = enabled end
+function methods:Enable() self.disabled = false end
+function methods:Disable() self.disabled = true end
+function methods:IsEnabled() return not self.disabled end
+function methods:GetName() return self.nativeName end
+function methods:GetID() return self.id end
+function methods:SetID(value) self.id = value end
+function methods:SetCooldown(start,duration)
+    self.cooldownStart, self.cooldownDuration = start,duration
+    self.cooldownWrites=(self.cooldownWrites or 0)+1
+end
+function methods:SetFrameStrata(strata) self.strata = strata end
+function methods:SetBackdrop(backdrop) self.backdrop = backdrop end
+function methods:SetBackdropColor(...) self.backdropColor = {...} end
+function methods:SetBackdropBorderColor(...) self.borderColor = {...} end
+function methods:SetJustifyH(value) self.justifyH = value end
+function methods:GetFontString()
+    self.fontString = self.fontString or self:CreateFontString()
+    return self.fontString
+end
 function methods:RegisterForClicks(...) protected(self); self.clicks = {...} end
-function methods:GetParent() return self.parent end
-function methods:SetParent(parent) protected(self); self.parent = parent end
+function methods:GetParent() return self.nativeParent end
+function methods:SetParent(parent) protected(self); self.parent, self.nativeParent = parent, parent end
 function methods:SetWidth(width) protected(self); self.width = width end
 function methods:SetHeight(height) protected(self); self.height = height end
 function methods:GetWidth() return self.width end
 function methods:GetHeight() return self.height end
 function methods:SetScale(scale) self.scale = scale end
 function methods:GetEffectiveScale()
-    return (self.scale or 1) * (self.parent and self.parent:GetEffectiveScale() or 1)
+    return (self.scale or 1) * (self.nativeParent and self.nativeParent:GetEffectiveScale() or 1)
 end
 function methods:SetFrameLevel(level) protected(self); self.frameLevel = level end
 function methods:GetFrameLevel() return self.frameLevel end
@@ -49,7 +89,7 @@ function methods:GetNumPoints() return #self.points end
 function methods:ClearAllPoints() protected(self); self.points = {} end
 function methods:SetAllPoints(relative) self.allPoints = relative end
 function methods:IsVisible()
-    return self.shown and (not self.parent or self.parent:IsVisible())
+    return self.shown and (not self.nativeParent or self.nativeParent:IsVisible())
 end
 function methods:IsShown() return self.shown end
 local function notifyVisibility(frame, visible)
@@ -62,7 +102,7 @@ end
 local function setShown(frame, shown)
     if frame.shown == shown then return end
     frame.shown = shown
-    if not frame.parent or frame.parent:IsVisible() then notifyVisibility(frame, shown) end
+    if not frame.nativeParent or frame.nativeParent:IsVisible() then notifyVisibility(frame, shown) end
 end
 function methods:Show() protected(self); setShown(self, true) end
 function methods:Hide() protected(self); setShown(self, false) end
@@ -70,6 +110,9 @@ function methods:SetTexture(texture) self.texture = texture end
 function methods:SetTexCoord(...) self.texCoord = {...} end
 function methods:SetVertexColor(...) self.color = {...} end
 function methods:SetBlendMode(mode) self.blend = mode end
+function methods:SetDrawLayer(layer) self.layer = layer end
+function methods:SetAlpha(alpha) assert(alpha >= 0 and alpha <= 1); self.alpha = alpha end
+function methods:GetAlpha() return self.alpha or 1 end
 function methods:SetStatusBarTexture(texture)
     self.texture = texture
     self.statusTexture = self.statusTexture or {SetAlpha = function(region, alpha) region.alpha = alpha end}
@@ -83,8 +126,20 @@ function methods:SetValue(value)
 end
 function methods:SetFont(...) self.font = {...}; return true end
 function methods:SetTextColor(...) self.color = {...} end
-function methods:SetText(text) self.text = text or "" end
+function methods:SetText(text)
+    self.text = text or ""
+    if self.OnTextChanged then self:OnTextChanged(false) end
+end
 function methods:GetText() return self.text end
+function methods:SetAutoFocus(value) self.autoFocus = value end
+function methods:SetMaxLetters(value) self.maxLetters = value end
+function methods:SetTextInsets(...) self.textInsets = {...} end
+function methods:SetScrollChild(child) self.scrollChild = child end
+function methods:SetOwner(...) self.owner = {...} end
+function methods:SetHyperlink(link) self.link = link end
+function methods:SetFocus() self.focus = true end
+function methods:ClearFocus() self.focus = false end
+function methods:HasFocus() return self.focus == true end
 function methods:GetStringWidth()
     local width = 0
     local visible = (self.text or ""):gsub("|cff%x%x%x%x%x%x", ""):gsub("|r", "")
@@ -99,7 +154,7 @@ function methods:GetStringWidth()
 end
 local function object(kind, parent, template)
     return setmetatable({
-        kind = kind, parent = parent, template = template, shown = true, mouse = kind == "Button",
+        kind = kind, parent = parent, nativeParent = parent, template = template, shown = true, mouse = kind == "Button",
         frameLevel = parent and parent:GetFrameLevel() + 1 or 0,
         events = {}, attrs = {}, points = {}, children = {}, regions = {},
     }, {__index = methods})
@@ -117,20 +172,169 @@ function methods:CreateTexture(name, layer)
 end
 function CreateFrame(kind, name, parent, template)
     local frame = object(kind, parent, template)
+    frame.nativeName = name
     protected(frame)
     frames[#frames+1] = frame
     if parent then parent.children[#parent.children+1] = frame end
+    if name then _G[name] = frame end
     return frame
 end
 
 UIParent = object("Frame")
 UIParent.width = 1200
 UIParent.height = 800
+CharacterFrame = object("Frame",UIParent)
+CharacterFrame:Hide()
+for slot,name in pairs({[10]="CharacterHandsSlot",[13]="CharacterTrinket0Slot",[14]="CharacterTrinket1Slot",[15]="CharacterBackSlot"}) do
+    local control=CreateFrame("Button",name,CharacterFrame)
+    control:SetID(slot)
+    CreateFrame("Cooldown",name.."Cooldown",control,"CooldownFrameTemplate")
+end
+function PaperDollItemSlotButton_Update(button)
+    local start,duration,enabled=GetInventoryItemCooldown("player",button:GetID())
+    local cooldown=_G[button:GetName().."Cooldown"]
+    cooldown:SetCooldown(start,duration)
+    if enabled==1 and duration>0 then cooldown:Show() else cooldown:Hide() end
+end
+InterfaceOptionsFrame = object("Frame", UIParent)
+GameMenuFrame = object("Frame", UIParent)
+InterfaceOptionsFrame:Hide(); GameMenuFrame:Hide()
+addonCategories = {}
+function InterfaceOptions_AddCategory(frame) addonCategories[#addonCategories+1] = frame end
+function GetBindingText(key) return key or "" end
+-- Native action buttons retain their secure parents, page attributes and handlers.
+MainMenuBar = object("Frame", UIParent)
+MainMenuBarArtFrame = object("Frame", MainMenuBar)
+BonusActionBarFrame = object("Frame", MainMenuBar)
+BonusActionBarFrame:Hide()
+function nativeBonusVisible(shown)
+    local previous = secureExecution
+    secureExecution = true
+    setShown(BonusActionBarFrame, shown)
+    secureExecution = previous
+end
+VehicleMenuBar = object("Frame", UIParent)
+nativeActions = {}
+for _, spec in ipairs({
+    {"Action", MainMenuBarArtFrame}, {"BonusAction", BonusActionBarFrame},
+    {"MultiBarBottomLeft", nil, 6}, {"MultiBarBottomRight", nil, 5},
+    {"MultiBarRight", nil, 3}, {"MultiBarLeft", nil, 4},
+    {"VehicleMenuBarAction", VehicleMenuBar},
+}) do
+    local prefix, parent = spec[1], spec[2]
+    if not parent then
+        parent = object("Frame", UIParent)
+        parent.attrs.actionpage = spec[3]
+        _G[prefix] = parent
+    end
+    for i = 1, 12 do
+        local button = object("CheckButton", parent, "ActionBarButtonTemplate")
+        button.nativeAction, button.id = true, i
+        button.width, button.height = 36, 36
+        button:SetPoint("LEFT", parent, "LEFT", i*42, 0)
+        button.attrs["useparent-actionpage"] = true
+        button.OnClick = function() end
+        _G[prefix.."Button"..i] = button
+        nativeActions[#nativeActions+1] = {button=button, parent=parent,
+            onClick=button.OnClick, point=button.points[1], attrs=button.attrs}
+    end
+end
+function SetBinding() error("Owl must not assign player bindings") end
+function SetBindingClick() error("Owl must not replace player bindings") end
+function SaveBindings() error("Owl must not save player bindings") end
+-- Native bottom UI: ordinary utility controls plus protected form buttons.
+function nativeBottomButton(name, width, height, parent)
+    local frame = object("Button", parent or MainMenuBarArtFrame)
+    frame.width, frame.height = width, height
+    frame:SetPoint("BOTTOMLEFT", MainMenuBarArtFrame, "BOTTOMLEFT", 100, 2)
+    frame.OnClick = function() end
+    _G[name] = frame
+    return frame
+end
+nativeBottomNames = {"CharacterMicroButton","SpellbookMicroButton","TalentMicroButton",
+    "AchievementMicroButton","QuestLogMicroButton","SocialsMicroButton","PVPMicroButton",
+    "LFDMicroButton","MainMenuMicroButton","HelpMicroButton","KeyRingButton",
+    "CharacterBag3Slot","CharacterBag2Slot","CharacterBag1Slot","CharacterBag0Slot",
+    "MainMenuBarBackpackButton"}
+for i, name in ipairs(nativeBottomNames) do
+    nativeBottomButton(name, i<=10 and 28 or i==11 and 18 or 37, i<=10 and 58 or i==11 and 39 or 37)
+end
+MainMenuExpBar = object("StatusBar", MainMenuBar)
+MainMenuExpBar.width, MainMenuExpBar.height = 1024, 13
+MainMenuExpBar:SetMinMaxValues(0,100); MainMenuExpBar:SetValue(25)
+ReputationWatchBar = object("Frame", MainMenuBar)
+ReputationWatchBar.width, ReputationWatchBar.height = 1024, 11
+ReputationWatchBar:Hide()
+ReputationWatchStatusBar = object("StatusBar", ReputationWatchBar)
+ReputationWatchStatusBar.width, ReputationWatchStatusBar.height = 1024, 8
+ReputationWatchBarOverlayFrame = object("Frame", ReputationWatchStatusBar)
+ReputationWatchStatusBarText = object("FontString", ReputationWatchBarOverlayFrame)
+ExhaustionTick = object("Button", MainMenuBar)
+for _, name in ipairs({"MainMenuBarLeftEndCap","MainMenuBarRightEndCap","MainMenuBarPageNumber",
+    "ActionBarUpButton","ActionBarDownButton","MainMenuBarMaxLevelBar","MainMenuBarPerformanceBarFrame",
+    "BonusActionBarTexture0","BonusActionBarTexture1","SlidingActionBarTexture0","SlidingActionBarTexture1",
+    "ShapeshiftBarLeft","ShapeshiftBarMiddle","ShapeshiftBarRight"}) do
+    _G[name] = object("Frame", MainMenuBar)
+end
+for i=0,3 do
+    _G["MainMenuBarTexture"..i] = object("Texture", MainMenuBarArtFrame)
+    _G["MainMenuXPBarTexture"..i] = object("Texture", MainMenuExpBar)
+    _G["ReputationWatchBarTexture"..i] = object("Texture", ReputationWatchStatusBar)
+    _G["ReputationXPBarTexture"..i] = object("Texture", ReputationWatchStatusBar)
+end
+ShapeshiftBarFrame = object("Frame", MainMenuBar)
+ShapeshiftBarFrame.nativeAction = true
+for i=1,10 do
+    local b = nativeBottomButton("ShapeshiftButton"..i,30,30,ShapeshiftBarFrame)
+    b.nativeAction, b.id = true, i
+end
+numForms = 6
+NUM_SHAPESHIFT_SLOTS = 10
+function GetNumShapeshiftForms() return numForms end
+function UIParent_ManageFramePositions()
+    for _, name in ipairs({"ShapeshiftBarLeft","ShapeshiftBarMiddle","ShapeshiftBarRight"}) do _G[name]:Show() end
+    if not ShapeshiftBarFrame.ignoreFramePositionManager then
+        ShapeshiftBarFrame:ClearAllPoints()
+        ShapeshiftBarFrame:SetPoint("BOTTOMLEFT",MainMenuBar,"TOPLEFT",30,0)
+    end
+end
+function ShapeshiftBar_Update()
+    local before = secureExecution; secureExecution = true
+    for i=1,10 do if i<=numForms then _G["ShapeshiftButton"..i]:Show() else _G["ShapeshiftButton"..i]:Hide() end end
+    ShapeshiftButton1:ClearAllPoints(); ShapeshiftButton1:SetPoint("BOTTOMLEFT",ShapeshiftBarFrame,"BOTTOMLEFT",12,3)
+    if numForms>0 then ShapeshiftBarFrame:Show() else ShapeshiftBarFrame:Hide() end
+    UIParent_ManageFramePositions()
+    secureExecution = before
+end
+function UpdateMicroButtons() end
+function VehicleMenuBar_MoveMicroButtons()
+    CharacterMicroButton:SetParent(vehicleUI and VehicleMenuBar or MainMenuBarArtFrame)
+    CharacterMicroButton:ClearAllPoints(); CharacterMicroButton:SetPoint("BOTTOMLEFT",CharacterMicroButton:GetParent(),"BOTTOMLEFT",552,2)
+    UpdateMicroButtons()
+end
+function MainMenuBar_UpdateKeyRing() KeyRingButton:Show() end
+function MainMenuExpBar_Update() MainMenuExpBar:SetValue(xpValue or 25) end
+function ExhaustionTick_OnEvent() if MainMenuExpBar:IsShown() then ExhaustionTick:Show() else ExhaustionTick:Hide() end end
+function ReputationWatchBar_Update(newLevel)
+    local level = newLevel or units.player.level
+    if watchedFaction then
+        ReputationWatchBar:Show()
+        ReputationWatchStatusBar:SetMinMaxValues(0,3000); ReputationWatchStatusBar:SetValue(repValue or 400)
+        ReputationWatchStatusBarText:SetText(watchedFaction)
+        ReputationWatchStatusBar:SetHeight(level<80 and 8 or 13)
+        ReputationWatchBar:ClearAllPoints(); ReputationWatchBar:SetPoint("BOTTOM",MainMenuBar,"TOP",0,-3)
+    else ReputationWatchBar:Hide() end
+    if level<80 and not xpDisabled then MainMenuExpBar:Show(); MainMenuExpBar.pauseUpdates=nil; MainMenuBarMaxLevelBar:Hide()
+    else MainMenuExpBar:Hide(); MainMenuExpBar.pauseUpdates=true; MainMenuBarMaxLevelBar:Show() end
+    MainMenuExpBar_Update()
+    UIParent_ManageFramePositions()
+end
 cursorX, cursorY = 300, 500
 function GetCursorPosition() return cursorX, cursorY end
-function hooksecurefunc(name, hook)
-    local original = assert(_G[name])
-    _G[name] = function(...)
+function hooksecurefunc(object, name, hook)
+    if type(object) == "string" then object, name, hook = _G, object, name end
+    local original = assert(object[name])
+    object[name] = function(...)
         original(...)
         hook(...)
     end
@@ -138,12 +342,15 @@ end
 PlayerFrame = object("Button", UIParent, "SecureUnitButtonTemplate")
 TargetFrame = object("Button", UIParent, "SecureUnitButtonTemplate")
 PetFrame = object("Button", PlayerFrame, "SecureUnitButtonTemplate")
+CastingBarFrame = object("Frame", UIParent)
+CastingBarFrame:RegisterEvent("UNIT_SPELLCAST_START")
 PetFrame:SetPoint("TOPLEFT", PlayerFrame, "TOPLEFT", 80, -60)
 FocusFrame = object("Button", UIParent, "SecureUnitButtonTemplate")
 PartyMemberFrame1 = object("Button", UIParent, "SecureUnitButtonTemplate")
 TargetFrameDropDown = object("Frame", TargetFrame, "UIDropDownMenuTemplate")
 PlayerFrameDropDown = object("Frame", PlayerFrame, "UIDropDownMenuTemplate")
 function InCombatLockdown() return combat end
+function UnitHasVehicleUI(unit) assert(unit == "player"); return vehicleUI end
 
 units = {player = {hp = 24350, max = 30000, class = "DRUID", reaction = 5, name = "ПроверочнаяСова",
     realm = "Circle", level = 80, powerType = 0, powerToken = "MANA", power = 3200, maxPower = 8000}}
@@ -156,6 +363,36 @@ end})
 group, flags = {}, {}
 local now = 0
 function GetTime() return now end
+mainSpeed, offSpeed, rangedSpeed = 2, nil, 2.8
+function UnitAttackSpeed(unit) assert(unit == "player"); return mainSpeed, offSpeed end
+function UnitRangedDamage(unit) assert(unit == "player"); return rangedSpeed end
+function UnitDamage(unit)
+    assert(unit == "player")
+    return 100, 120, offSpeed and 10 or 0, offSpeed and 20 or 0
+end
+local swingSpellNames = {
+    [75] = "Автоматическая стрельба", [5019] = "Выстрел",
+    [78] = "Удар героя", [845] = "Рассекающий удар", [6807] = "Трепка",
+    [2973] = "Удар ящера", [56815] = "Рунический удар",
+    [1464] = "Мощный удар",
+    [12281] = "Специализация на владении мечами",
+}
+function GetSpellInfo(id) return swingSpellNames[id] end
+local channelNames = {[1120]="Похищение души", [689]="Похищение жизни", [5138]="Похищение маны",
+    [5740]="Огненный ливень", [740]="Спокойствие", [16914]="Гроза", [15407]="Пытка разума",
+    [48045]="Иссушение разума", [47540]="Исповедь", [5143]="Чародейские стрелы", [10]="Снежная буря",
+    [12051]="Прилив сил", [1510]="Град стрел"}
+local swingInfo = GetSpellInfo
+function GetSpellInfo(id) return channelNames[id] or swingInfo(id), "", "Interface\\Icons\\Spell_Nature_Cyclone" end
+activeCasts, activeChannels = {}, {}
+function UnitCastingInfo(unit)
+    local c = activeCasts[unit]
+    if c then return c.name, c.rank or "", c.display or c.name, c.icon, c.start*1000, c.finish*1000, c.trade, c.id, c.protected end
+end
+function UnitChannelInfo(unit)
+    local c = activeChannels[unit]
+    if c then return c.name, c.rank or "", c.display or c.name, c.icon, c.start*1000, c.finish*1000, c.trade, c.protected end
+end
 function UnitExists(unit) return units[unit] ~= nil end
 function UnitIsPlayer(unit) return units[unit].class ~= nil end
 function UnitIsConnected(unit) return not units[unit].offline end
@@ -179,7 +416,29 @@ function UnitPowerMax(unit, powerType)
     return units[unit].maxPower
 end
 function UnitClass(unit) return "class name", units[unit].class end
+function UnitBuff() end
+function UnitDebuff() end
+function GetInventoryItemLink() end
+function GetInventoryItemTexture() end
+function GetInventoryItemCooldown() return 0, 0, 0 end
+function GetItemSpell() end
+function GetItemInfo() end
+function GetContainerNumSlots() return 0 end
+function GetContainerItemLink() end
+function GetCursorInfo() end
+function ClearCursor() end
+function IsModifiedClick() return false end
+function ChatEdit_GetActiveWindow() end
+function HandleModifiedItemClick() end
+function OpenAllBags() bagsOpened = true end
+function InterfaceOptionsFrame_OpenToCategory(panel) InterfaceOptionsFrame:Show(); panel:Show() end
+function GetItemGem() end
+function time() return 1800000000 + math.floor(GetTime()) end
 function UnitReaction(unit, reference) return units[unit].reaction end
+function UnitPlayerControlled(unit) return units[unit].class ~= nil or units[unit].controlled end
+function UnitIsTapped(unit) return units[unit].tapped end
+function UnitIsTappedByPlayer(unit) return units[unit].tappedByPlayer end
+function UnitIsTappedByAllThreatList(unit) return units[unit].tappedByAllThreatList end
 function UnitIsUnit(a, b)
     assert(type(a) == "string" and type(b) == "string", "expected unit tokens")
     return units[a] and units[a] == units[b]
@@ -2311,6 +2570,128 @@ assert(not icon.shown, "a new check must not reuse a deselected member's previou
 """)
 
 
+def check_tapped_health_colors():
+    # Catches missing tap ownership, shared-credit exceptions and stale faction/flag colors.
+    lua = new_session()
+    lua.execute(r'''
+units.target = {hp=75, max=100, reaction=2, level=1, tapped=true}
+''')
+    finish_loading(lua)
+    lua.execute(r'''
+local target = panel("target")
+local function color(r, g, b)
+    assert(target.health.color[1] == r/255 and target.health.color[2] == g/255
+        and target.health.color[3] == b/255, "target HP must reflect native tap ownership")
+    for _, patch in ipairs(target.health.artwork) do
+        assert(patch.color[1] == r/255 and patch.color[2] == g/255 and patch.color[3] == b/255)
+    end
+    assert(target.health.value == .75 and target.amount.text == "75" and target.percent.text == "75%")
+end
+color(143, 150, 153)
+units.target.tappedByPlayer = true
+dispatch("UNIT_FACTION", "target")
+color(199, 64, 64)
+units.target.tappedByPlayer, units.target.tappedByAllThreatList = false, true
+dispatch("UNIT_FACTION", "target")
+color(199, 64, 64)
+units.target.tappedByAllThreatList = false
+units.focus = units.target
+dispatch("UNIT_FLAGS", "focus")
+color(143, 150, 153)
+units.target.tapped = false
+dispatch("UNIT_FLAGS", "target")
+color(199, 64, 64) -- A trivial-level NPC with available credit keeps its reaction color.
+units.target.tapped, units.target.controlled = true, true
+dispatch("UNIT_FACTION", "target")
+color(199, 64, 64) -- Player-controlled pets do not use NPC tap colors.
+units.target.class = "MAGE"
+dispatch("PLAYER_TARGET_CHANGED")
+color(112, 181, 196)
+units.target = {hp=75, max=100, reaction=4}
+dispatch("PLAYER_TARGET_CHANGED")
+color(217, 196, 92)
+units.target.target = {hp=50, max=100, reaction=2, tapped=true}
+dispatch("UNIT_TARGET", "target")
+local compact = panel("targettarget").health
+assert(compact.color[1] == 143/255 and compact.color[2] == 150/255 and compact.color[3] == 153/255,
+    "compact HP must use the same ownership rule")
+units.target.target.tappedByPlayer = true
+advance_time(.3)
+assert(compact.color[1] == 199/255 and compact.color[2] == 64/255 and compact.color[3] == 64/255)
+''')
+
+
+def check_target_combat_feedback():
+    # Catches missing target feedback and accidental dependence on the player's combat/threat.
+    lua = new_session()
+    lua.execute(r'''
+units.target = {hp=75, max=100, reaction=2, combat=true, tapped=true, threatStatus=3}
+''')
+    finish_loading(lua)
+    lua.execute(r'''
+local target = panel("target")
+local glow = assert(target.combatFeedback, "the selected target needs combat feedback")
+local count = created_frame_count()
+local function check()
+    assert(glow:IsVisible(), "the target's own combat flag must show its halo")
+    assert(not panel("player").combatFeedback:IsVisible(), "target combat must not imply player combat")
+    for _, patch in ipairs(glow.glow) do
+        assert(patch.color[1] == 217/255 and patch.color[2] == 196/255 and patch.color[3] == 92/255,
+            "NPC threat must not be interpreted as incoming aggro")
+    end
+    assert(glow:GetFrameLevel() < target.health:GetFrameLevel() and not glow.mouse)
+end
+check() -- Selecting a mob already fighting somebody else works while the player is out of combat.
+units.target.combat = false
+dispatch("UNIT_FLAGS", "target")
+assert(not glow:IsShown())
+units.target.combat = true
+units.focus = units.target
+dispatch("UNIT_COMBAT", "focus", "WOUND")
+check()
+units.target.combat = false
+advance_time(.3)
+assert(not glow:IsShown(), "polling must catch combat ending without a unit event")
+units.target.combat = true
+advance_time(.3)
+check()
+for _, status in ipairs({"dead", "ghost", "offline"}) do
+    units.target[status] = true
+    dispatch("UNIT_HEALTH", "target")
+    assert(not glow:IsShown(), "unavailable targets cannot retain the combat halo")
+    units.target[status] = nil
+    dispatch("UNIT_HEALTH", "target")
+    check()
+end
+units.target = {hp=100, max=100, reaction=4}
+dispatch("PLAYER_TARGET_CHANGED")
+assert(not glow:IsShown(), "a new idle target must not inherit combat")
+units.target = nil
+dispatch("PLAYER_TARGET_CHANGED")
+assert(not glow:IsShown())
+run_slash("config on")
+assert(glow:IsVisible(), "preview demonstrates target combat")
+advance_time(.6)
+assert(glow:IsVisible())
+run_slash("config off")
+assert(not glow:IsShown(), "leaving preview restores the absent target")
+units.target = {hp=100, max=100, reaction=2, combat=true}
+dispatch("PLAYER_TARGET_CHANGED")
+check()
+combat = true
+dispatch("PLAYER_REGEN_DISABLED")
+units.target.combat = false
+dispatch("UNIT_FLAGS", "target")
+assert(not glow:IsShown(), "an idle target stays dark even while the player is fighting")
+units.target.combat = true
+dispatch("UNIT_FLAGS", "target")
+assert(glow:IsVisible())
+dispatch("PLAYER_LEAVING_WORLD")
+assert(not glow:IsShown(), "world transitions clear the target halo")
+assert(created_frame_count() == count, "state changes must reuse target feedback artwork")
+''')
+
+
 def check_combat_frame_feedback():
     lua = new_session()
     lua.execute(r"""
@@ -2320,7 +2701,7 @@ units.pet = {guid = "pet", hp = 750, max = 1000, reaction = 5, combat = false, a
     lua.execute(r"""
 local player, pet = panel("player"), panel("pet")
 assert(player.combatFeedback and pet.combatFeedback, "player and pet need independent HP combat feedback")
-assert(not panel("target").combatFeedback and not panel("targettarget").combatFeedback)
+assert(not panel("targettarget").combatFeedback)
 local playerGlow, petGlow = player.combatFeedback, pet.combatFeedback
 assert(not playerGlow:IsVisible() and not petGlow:IsVisible())
 assert(pet.attackIcon:IsVisible(), "the attack-mode icon stays independent of combat and aggro")
@@ -2703,14 +3084,381 @@ check()
 """)
 
 
+def check_swing_preview():
+    # Catches stale preview progress in live play and accidental coupling to mana visibility.
+    lua = new_session()
+    finish_loading(lua)
+    lua.execute(r"""
+local player = panel("player")
+local bar = assert(player.swing, "the selected autoattack bar must exist")
+assert(not bar:IsShown(), "live play must not invent a swing before an observed attack")
+local resource = player.resource
+local resourcePoint = {resource:GetPoint()}
+run_slash("config on")
+assert(bar:IsVisible() and bar.fill.value == .5, "config must show the autoattack bar")
+assert(bar:GetWidth() == resource:GetWidth() and bar:GetHeight() == 6 and not bar.mouse and not bar.fill.mouse)
+local point, relative, anchor, x, y = bar:GetPoint()
+assert(point == "BOTTOM" and relative == resource and anchor == "TOP" and x == 0 and y == 16,
+    "autoattack must sit above the unchanged resource and its raised text")
+assert(bar:GetParent() == player, "vehicle visibility must not depend on resource availability")
+assert(bar.fill.color[1] == 143/255 and bar.fill.color[2] == 150/255 and bar.fill.color[3] == 153/255)
+assert(bar.fill:GetStatusBarTexture().alpha == 0, "native fill must not cover the rounded artwork")
+assert(#bar.regions == 9, "autoattack must reuse its shared track artwork")
+local frames = created_frame_count()
+setVehicleUI(true)
+assert(not bar:IsVisible(), "the preview bar must hide behind the native vehicle UI")
+setVehicleUI(false)
+assert(bar:IsVisible())
+combat = true
+run_slash("config off")
+assert(bar:IsVisible(), "preview changes during combat must wait for safe application")
+combat = false
+dispatch("PLAYER_REGEN_ENABLED")
+assert(not bar:IsShown() and bar.fill.value == 0, "leaving config must clear preview progress")
+for _ = 1, 3 do run_slash("config on"); run_slash("config off") end
+assert(created_frame_count() == frames, "autoattack must reuse its frames and artwork")
+local after = {resource:GetPoint()}
+for i = 1, 5 do assert(after[i] == resourcePoint[i], "resource placement must stay unchanged") end
+""")
+
+
+
+def swing_session():
+    lua = new_session()
+    finish_loading(lua)
+    lua.execute(r"""
+units.player.guid = "PLAYER"
+bar = panel("player").swing
+function swing_log(event, source, dest, ...)
+    dispatch("COMBAT_LOG_EVENT_UNFILTERED", GetTime(), event, source or "PLAYER", "Игрок", 0,
+        dest or "TARGET", "Цель", 0, ...)
+end
+function hit() swing_log("SWING_DAMAGE", "PLAYER", "TARGET", 100) end
+function melee()
+    dispatch("PLAYER_ENTER_COMBAT")
+    hit()
+end
+function swing_check(total, remaining, fraction)
+    assert(bar:IsVisible() and bar.durationText.text == total and bar.remainingText.text == remaining,
+        "wrong visible swing times: " .. bar.durationText.text .. "/" .. bar.remainingText.text)
+    if fraction then assert(math.abs(bar.fill.value - fraction) < .000001, "wrong swing fraction") end
+end
+function swing_hidden()
+    assert(not bar:IsShown() and bar.fill.value == 0 and bar.durationText.text == "" and bar.remainingText.text == "")
+end
+""")
+    return lua
+
+
+def check_quartz_swing_events():
+    # Expectations transcribed from the installed Quartz Swing event handlers, not Owl helpers.
+    lua = swing_session()
+    lua.execute(r"""
+local frameCount = created_frame_count()
+hit(); swing_hidden() -- Quartz accepts white swings only while its melee mode is armed.
+dispatch("PLAYER_ENTER_COMBAT")
+swing_log("SWING_DAMAGE", "OTHER"); swing_hidden()
+swing_log("SWING_DAMAGE", "PET"); swing_hidden()
+swing_log("SPELL_DAMAGE", "PLAYER", "TARGET", 133, "Огненный шар", 4); swing_hidden()
+hit(); advance_time(.5); swing_check("2.0", "1.5", .25)
+local started = bar.started
+for _, event in ipairs({"UPDATE_SHAPESHIFT_FORM", "PLAYER_EQUIPMENT_CHANGED", "PLAYER_TARGET_CHANGED"}) do
+    dispatch(event, event == "PLAYER_EQUIPMENT_CHANGED" and 16 or nil)
+    assert(bar.started == started, "Quartz does not cancel a running timer on " .. event)
+end
+dispatch("UNIT_SPELLCAST_SUCCEEDED", "player", "Лунный огонь", "", 1)
+swing_check("2.0", "1.5", .25)
+mainSpeed = 4
+dispatch("UNIT_ATTACK_SPEED", "player"); swing_check("2.0", "1.5", .25)
+dispatch("UNIT_ATTACK", "player"); swing_check("4.0", "3.5", .125)
+assert(bar.started == started, "Quartz changes duration, never rescales starttime on UNIT_ATTACK")
+dispatch("PLAYER_LEAVE_COMBAT")
+mainSpeed = 1
+dispatch("UNIT_ATTACK", "player"); swing_check("4.0", "3.5", .125)
+hit(); assert(bar.started == started, "stopped mode must ignore newly arriving white swings")
+advance_time(.5); swing_check("4.0", "3.0", .25)
+melee(); swing_check("1.0", "1.0", 0)
+-- Mode eligibility follows Quartz UnitDamage with its explicit druid exception.
+dispatch("PLAYER_LEAVING_WORLD"); dispatch("PLAYER_ENTERING_WORLD"); swing_hidden()
+units.player.class, offSpeed = "WARRIOR", 1.5
+melee(); swing_hidden()
+units.player.class = "DRUID"
+melee(); swing_check("1.0", "1.0", 0)
+-- Five on-next-swing replacements start the melee clock even outside armed white-swing mode.
+for _, id in ipairs({78, 845, 6807, 2973, 56815}) do
+    dispatch("PLAYER_LEAVE_COMBAT")
+    advance_time(.2)
+    local oldStart = bar.started
+    dispatch("UNIT_SPELLCAST_SUCCEEDED", "player", GetSpellInfo(id), "Высший ранг", id)
+    swing_check("1.0", "1.0", 0)
+    assert(bar.started > oldStart, "each next-swing replacement must independently restart its clock")
+end
+offSpeed, mainSpeed = nil, 2
+melee(); advance_time(.4)
+-- Quartz multiplies the period by .6; it does not apply an independently invented parry formula.
+swing_log("SWING_MISSED", "ENEMY", "PLAYER", "PARRY")
+swing_check("1.2", "0.8", 1/3)
+dispatch("PLAYER_LEAVE_COMBAT")
+swing_log("SWING_MISSED", "ENEMY", "PLAYER", "PARRY")
+swing_check("1.2", "0.8", 1/3)
+-- A stopped/paused mode still finishes its existing clock, as does a dead player in Quartz.
+units.player.dead = true; dispatch("PLAYER_DEAD"); swing_check("1.2", "0.8", 1/3)
+advance_time(.81); swing_check("1.2", "0", 1)
+advance_time(.01); swing_hidden()
+units.player.dead = nil
+melee(); setVehicleUI(true); assert(not bar:IsVisible())
+setVehicleUI(false); swing_hidden()
+melee(); dispatch("PLAYER_LEAVING_WORLD"); swing_hidden()
+dispatch("PLAYER_ENTERING_WORLD"); hit(); swing_hidden()
+-- Invalid speeds are ignored, never used to erase an already valid countdown.
+melee(); advance_time(.2)
+local validStart = bar.started
+for _, speed in ipairs({0, -1, math.huge, 0/0}) do
+    mainSpeed = speed; dispatch("UNIT_ATTACK", "player"); hit()
+    assert(bar.started == validStart and bar:IsVisible())
+end
+assert(created_frame_count() == frameCount, "event handling must reuse all frames")
+""")
+
+
+def check_quartz_proc_and_slam():
+    lua = swing_session()
+    lua.execute(r"""
+units.player.class = "WARRIOR"
+melee(); advance_time(.7)
+local started = bar.started
+-- Quartz only recognizes its named Sword Specialization proc; no general .1s burst guess.
+swing_log("SPELL_EXTRA_ATTACKS", "PLAYER", "PLAYER", 999, "Другой прок", 1, 2)
+hit(); assert(bar.started > started)
+advance_time(.7); started = bar.started
+swing_log("SPELL_EXTRA_ATTACKS", "PLAYER", "PLAYER", 12281, GetSpellInfo(12281), 1, 2)
+advance_time(.2); hit()
+assert(bar.started == started, "sword proc consumes one own hit even outside the former .1s heuristic")
+hit(); assert(bar.started > started, "Quartz suppresses one hit, not the extra-attack amount")
+advance_time(.5); swing_check("2.0", "1.5", .25)
+dispatch("UNIT_SPELLCAST_SUCCEEDED", "player", GetSpellInfo(1464), "", 1)
+swing_check("2.0", "1.5", .25) -- instant Slam has no start event.
+dispatch("UNIT_SPELLCAST_START", "player", GetSpellInfo(1464), "", 2)
+advance_time(1.3); swing_check("2.0", "1.5", .25)
+dispatch("UNIT_SPELLCAST_STOP", "player", GetSpellInfo(1464), "", 2)
+dispatch("UNIT_SPELLCAST_FAILED", "player", GetSpellInfo(1464), "", 2)
+advance_time(.2); swing_check("2.0", "1.5", .25)
+dispatch("UNIT_SPELLCAST_SUCCEEDED", "player", GetSpellInfo(1464), "", 99)
+advance_time(.5); swing_check("2.0", "1.0", .5)
+melee(); advance_time(.5)
+dispatch("UNIT_SPELLCAST_START", "player", GetSpellInfo(1464), "", 3)
+advance_time(.5); swing_check("2.0", "1.5", .25)
+dispatch("UNIT_SPELLCAST_INTERRUPTED", "player", GetSpellInfo(1464), "", 3)
+swing_check("2.0", "1.0", .5) -- interruption returns to the original deadline.
+-- Quartz only registers Slam start/interruption for warriors.
+units.player.class = "DRUID"
+melee(); advance_time(.5)
+dispatch("UNIT_SPELLCAST_START", "player", GetSpellInfo(1464), "", 4)
+advance_time(.5); swing_check("2.0", "1.0", .5)
+""")
+
+
+def check_quartz_ranged_and_countdown():
+    lua = swing_session()
+    lua.execute(r"""
+local total, remaining = bar.durationText, bar.remainingText
+for _, label in ipairs({total, remaining}) do
+    assert(label.font[1] == OwlStyle.media.healthFont and label.font[2] == 12 and label.font[3] == "OUTLINE")
+end
+dispatch("START_AUTOREPEAT_SPELL")
+dispatch("UNIT_SPELLCAST_SUCCEEDED", "player", GetSpellInfo(5019), "", 1)
+swing_hidden() -- The installed Quartz only starts this timer for spell 75, not a separate wand spell.
+for _, id in ipairs({75}) do
+    rangedSpeed = 2.3
+    dispatch("START_AUTOREPEAT_SPELL")
+    dispatch("UNIT_SPELLCAST_SUCCEEDED", "player", GetSpellInfo(id), "", id)
+    swing_check("2.3", "2.3", 0)
+    advance_time(.8); swing_check("2.3", "1.5")
+    local started = bar.started
+    dispatch("STOP_AUTOREPEAT_SPELL")
+    dispatch("START_AUTOREPEAT_SPELL")
+    assert(bar.started == started)
+    swing_log("RANGE_DAMAGE", "PLAYER", "TARGET", id, GetSpellInfo(id), 1)
+    rangedSpeed = 4; dispatch("UNIT_ATTACK", "player")
+    swing_check("2.3", "1.5") -- Quartz's ranged period stays fixed until its next shot.
+    advance_time(1.46); swing_check("2.3", "0.1")
+    advance_time(.05); swing_check("2.3", "0", 1)
+    advance_time(.01); swing_hidden()
+end
+mainSpeed = 2
+melee(); advance_time(.5)
+run_slash("config on"); swing_check("2.3", "1.2", .5)
+advance_time(10); swing_check("2.3", "1.2", .5)
+run_slash("config off"); swing_hidden()
+hit(); swing_check("2.0", "2.0", 0)
+run_slash("config on")
+dispatch("PLAYER_LEAVE_COMBAT")
+run_slash("config off")
+hit(); swing_hidden()
+""")
+    previous_locale = lua.eval("os.setlocale(nil, 'numeric')")
+    try:
+        lua.eval("os.setlocale('Russian_Russia.1251', 'numeric') or os.setlocale('ru_RU.UTF-8', 'numeric') or os.setlocale('ru-RU', 'numeric')")
+        lua.execute(r"""
+mainSpeed = 2.3
+melee()
+assert(bar.durationText.text == "2.3" and bar.remainingText.text == "2.3")
+""")
+    finally:
+        lua.globals().os.setlocale(previous_locale, "numeric")
+
+
+def check_quartz_pending_slam_and_changed_deadline():
+    # Review regressions against Quartz: a cast precedes the first hit; a period grows after zero.
+    lua = swing_session()
+    lua.execute(r"""
+units.player.class = "WARRIOR"
+dispatch("PLAYER_ENTER_COMBAT")
+dispatch("UNIT_SPELLCAST_START", "player", GetSpellInfo(1464), "", 1)
+advance_time(.2); hit()
+advance_time(.5)
+dispatch("UNIT_SPELLCAST_SUCCEEDED", "player", GetSpellInfo(1464), "", 1)
+-- Quartz has 2.2s raw left here; the one-bar display clamps its fill to the valid range.
+swing_check("2.0", "2.0", 0)
+advance_time(.5); swing_check("2.0", "1.7", .15)
+dispatch("PLAYER_LEAVING_WORLD"); dispatch("PLAYER_ENTERING_WORLD")
+melee(); advance_time(2); swing_check("2.0", "0", 1)
+mainSpeed = 4
+dispatch("UNIT_ATTACK", "player"); swing_check("4.0", "2.0", .5)
+advance_time(.01); swing_check("4.0", "2.0", .5025)
+""")
+
+
+check_quartz_pending_slam_and_changed_deadline()
+check_quartz_swing_events()
+check_quartz_proc_and_slam()
+check_quartz_ranged_and_countdown()
+check_swing_preview()
+
+def check_native_action_bar_layout():
+    # Catches swapped slot rows, lost secure parents, displaced side/vehicle bars,
+    # and protected layout writes on combat reload or repeated configuration.
+    lua = new_session()
+    finish_loading(lua)
+    lua.execute(r'''
+local bars = assert(panel("player").actionBars, "central native action bars must be positioned")
+local function anchor(frame, owner, point, relativePoint, x, y)
+    local p, r, a, dx, dy = frame:GetPoint()
+    assert(p==point and r==owner and a==relativePoint and dx==x and dy==y,
+        "wrong action bar anchor")
+    assert(frame:GetNumPoints()==1)
+end
+assert(bars.main.width==269 and bars.main.height==74)
+assert(bars.bottomLeft.width==425 and bars.bottomLeft.height==35)
+assert(bars.bottomRight.width==425 and bars.bottomRight.height==35)
+anchor(bars.main, panel("player").resource, "TOP", "BOTTOM", 0, -16)
+anchor(bars.bottomLeft, bars.main, "TOP", "BOTTOM", 0, -16)
+anchor(bars.bottomRight, bars.bottomLeft, "TOP", "BOTTOM", 0, -4)
+assert(bars.main:GetParent()==UIParent and bars.bottomLeft:GetParent()==UIParent,
+    "action bars must not inherit hidden resource or dead unit visibility")
+for _, prefix in ipairs({"Action", "BonusAction"}) do
+    for i, position in ipairs({{0,0},{39,0},{78,0},{117,0},{156,0},{195,0},{234,0},
+                              {0,-39},{39,-39},{78,-39},{117,-39},{156,-39}}) do
+        local b = _G[prefix.."Button"..i]
+        assert(b.width==35 and b.height==35 and b.id==i)
+        anchor(b, bars.main, "TOPLEFT", "TOPLEFT", position[1], position[2])
+    end
+end
+-- Native panel boundaries may split a visual row, never duplicate a slot.
+local rows = {
+    {bars.main, -39, {"MultiBarBottomLeftButton1","MultiBarBottomLeftButton2"}, 195},
+    {bars.bottomLeft, 0, {"MultiBarBottomLeftButton3","MultiBarBottomLeftButton4",
+        "MultiBarBottomLeftButton5","MultiBarBottomLeftButton6","MultiBarBottomLeftButton7",
+        "MultiBarBottomLeftButton8","MultiBarBottomLeftButton9","MultiBarBottomLeftButton10",
+        "MultiBarBottomLeftButton11","MultiBarBottomLeftButton12","MultiBarBottomRightButton1"}, 0},
+    {bars.bottomRight, 0, {"MultiBarBottomRightButton2","MultiBarBottomRightButton3",
+        "MultiBarBottomRightButton4","MultiBarBottomRightButton5","MultiBarBottomRightButton6",
+        "MultiBarBottomRightButton7","MultiBarBottomRightButton8","MultiBarBottomRightButton9",
+        "MultiBarBottomRightButton10","MultiBarBottomRightButton11","MultiBarBottomRightButton12"}, 0},
+}
+assert(MultiBarBottomLeft:GetAttribute("actionpage")==6)
+assert(MultiBarBottomRight:GetAttribute("actionpage")==5)
+for _, row in ipairs(rows) do
+    for i, name in ipairs(row[3]) do
+        local b = _G[name]
+        assert(b.width==35 and b.height==35)
+        anchor(b, row[1], "TOPLEFT", "TOPLEFT", row[4]+(i-1)*39, row[2])
+    end
+end
+for _, original in ipairs(nativeActions) do
+    local b = original.button
+    local sameParent = b:GetParent()==original.parent
+    if original.parent==MainMenuBarArtFrame then
+        sameParent = sameParent or b:GetParent():GetParent()==original.parent
+    end
+    assert(sameParent and b.OnClick==original.onClick and b.attrs==original.attrs,
+        "native action lifecycle must remain owned by Blizzard")
+    assert(b:GetAttribute("useparent-actionpage")==true)
+    if b.parent==MultiBarRight or b.parent==MultiBarLeft or b.parent==VehicleMenuBar then
+        assert(b.points[1]==original.point and b.width==36 and b.height==36,
+            "right and vehicle buttons must be untouched")
+    end
+end
+local leftButton = MultiBarBottomLeftButton1
+MultiBarBottomLeft:Hide()
+assert(not leftButton:IsVisible(), "the WoW lower-left toggle must still control the bar")
+MultiBarBottomLeft:Show()
+assert(leftButton:IsVisible())
+-- Empty form slots must not expose populated normal-page buttons underneath.
+BonusActionButton8:Hide()
+assert(ActionButton8:IsVisible())
+combat = true
+nativeBonusVisible(true)
+assert(not ActionButton8:IsVisible() and not BonusActionButton8:IsVisible(),
+    "an empty form slot must not display or receive clicks for a normal-page action")
+assert(not ActionButton1:IsVisible() and BonusActionButton1:IsVisible())
+nativeBonusVisible(false)
+assert(ActionButton8:IsVisible() and not BonusActionButton1:IsVisible(),
+    "leaving a form in combat must restore the normal page")
+combat = false
+local count = created_frame_count()
+local originalPoint = ActionButton1.points[1]
+combat = true
+run_slash("config on")
+dispatch("DISPLAY_SIZE_CHANGED")
+dispatch("PLAYER_ENTERING_WORLD")
+assert(ActionButton1.points[1]==originalPoint)
+combat = false
+dispatch("PLAYER_REGEN_ENABLED")
+run_slash("config off")
+dispatch("PLAYER_LEAVING_WORLD"); dispatch("PLAYER_ENTERING_WORLD")
+assert(created_frame_count()==count and ActionButton1.points[1]==originalPoint,
+    "native bar placement must not allocate or repeat on settings changes")
+''')
+    lua = new_session()
+    lua.execute('combat = true')
+    finish_loading(lua)
+    lua.execute(r'''
+assert(ActionButton1.width==36, "initial protected layout must wait for combat to end")
+combat = false
+dispatch("PLAYER_REGEN_ENABLED")
+assert(ActionButton1.width==35 and BonusActionButton12.width==35)
+''')
+    lua = new_session()
+    lua.execute('nativeBonusVisible(true)')
+    finish_loading(lua)
+    lua.execute(r'''
+assert(not ActionButton1:IsVisible() and BonusActionButton1:IsVisible(),
+    "reload while already in a form must hide the normal page immediately")
+''')
+
+
+check_native_action_bar_layout()
 check_fixed_small_icon_textures()
 check_main_raid_marks()
 check_player_pvp()
 check_ready_check()
 check_ready_check_deselected_before_finish()
 check_ready_check_after_roster_load()
+check_tapped_health_colors()
+check_target_combat_feedback()
 check_combat_frame_feedback()
 check_cursor_unit_menus()
 check_pet_level()
 check_pet_status_and_indicator_preview()
-print("PASS: Lua 5.1; OwlUnitFrames HP, resources, names, threat gauge, ready checks, PvP, raid marks, pet statuses, secure visibility and preview.")
+print("PASS: Lua 5.1; OwlUnitFrames HP, resources, autoattack, names, threat gauge, ready checks, PvP, raid marks, pet statuses, secure visibility and preview.")
